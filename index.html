@@ -50635,7 +50635,7 @@ function nfeConferir(orcamento, modelo){
   (orcamento.itens||[]).forEach(it=>{
     const produto = STATE.produtos.find(p=>p.id===it.produtoId);
     if(!produto){
-      problemas.push({ texto:`Produto "${it.nome}": o cadastro dele não existe mais.` });
+      if(!nfeNcmDoItemLivre(it)) problemas.push({ texto:`Produto "${it.nome}": falta o NCM (item fora do cadastro da loja).` });
       return;
     }
     const pend = pendenciasDeNota(produto);
@@ -50703,10 +50703,18 @@ function nfeConferirTudo(orcamento, modelo){
   if(itens.length===0){
     linhas.push({ ok:false, titulo:'Itens', texto:'Este orçamento não tem nenhum item — não há o que colocar na nota.' });
   }
-  itens.forEach(it=>{
+  itens.forEach((it, idxItem)=>{
     const produto = STATE.produtos.find(p=>p.id===it.produtoId);
     if(!produto){
-      linhas.push({ ok:false, titulo:it.nome, texto:'O cadastro deste produto não existe mais.' });
+      /* ITEM FORA DO CADASTRO DA LOJA (30/11/2026): o orçamento escolar
+         guarda os itens em "Produtos de orçamento" — não há cadastro pra
+         abrir. "Permita eu adicionar os NCM mesmo que não esteja
+         cadastrado": o NCM é digitado aqui mesmo, fica no item e no
+         Produto de orçamento (pra próxima vez). */
+      const ncm = nfeNcmDoItemLivre(it);
+      linhas.push(ncm
+        ? { ok:true, titulo:it.nome, texto:'Pronto pra nota · NCM ' + ncmFormatado(ncm) }
+        : { ok:false, titulo:it.nome, texto:'Falta o NCM — este item não está no cadastro de produtos da loja. Digite aqui:', ncmItem: idxItem });
       return;
     }
     const pend = pendenciasDeNota(produto);
@@ -50732,6 +50740,31 @@ function nfeAbrirConferencia(orcamento, modelo, aoAprovar, proQue){
   nfeDesenharConferencia();
 }
 
+/* NCM DE ITEM FORA DO CADASTRO (30/11/2026): o do próprio item do
+   orçamento, senão o do Produto de orçamento de onde ele veio */
+function nfeNcmDoItemLivre(it){
+  if(!it) return '';
+  const po = (STATE.produtosOrcamento||[]).find(p=>p.id && p.id === it.produtoOrcamentoId);
+  const n = ncmSo8(it.ncm || (po && po.ncm) || '');
+  return n.length === 8 ? n : '';
+}
+function nfeGravarNcmItemLivre(orcamento, idx, ncm){
+  const it = (orcamento.itens||[])[idx]; if(!it) return;
+  it.ncm = ncm;
+  const po = (STATE.produtosOrcamento||[]).find(p=>p.id && p.id === it.produtoOrcamentoId);
+  if(po) po.ncm = ncm;
+  /* o orçamento na tela pode ser cópia: grava também no que está no STATE */
+  const real = (STATE.orcamentos||[]).find(o=>o.id === orcamento.id);
+  if(real && real !== orcamento && real.itens && real.itens[idx]) real.itens[idx].ncm = ncm;
+  saveState();
+}
+function nfeRedesenharConferenciaNoLugar(){
+  const caixa = document.querySelector('#modal-nfe-problemas .modal-box');
+  const y = caixa ? caixa.scrollTop : 0;
+  nfeDesenharConferencia();
+  const nova = document.querySelector('#modal-nfe-problemas .modal-box');
+  if(nova) nova.scrollTop = y;
+}
 function nfeDesenharConferencia(){
   const modal = document.getElementById('modal-nfe-problemas');
   if(!modal || !NFE_CONFERENCIA) return;
@@ -50768,7 +50801,12 @@ function nfeDesenharConferencia(){
               <div style="font-size:12.5px;color:${l.ok?'var(--ink-faint)':'var(--negative)'};">${escapeHtml(l.texto)}</div>
             </div>
             ${l.acao?`<button class="btn btn-sm" onclick="window.__nfeAcoesConferencia[${i}]();">Arrumar</button>`:''}
-          </div>`).join('')}
+          </div>${l.ncmItem!=null?`
+          <div class="nfe-ncm-livre" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:0 0 10px 28px;border-bottom:1px solid var(--border);margin-top:-1px;">
+            <input type="text" class="nfe-ncm-campo" id="nfe-ncm-${l.ncmItem}" data-item="${l.ncmItem}" inputmode="text"
+              style="flex:1;min-width:180px;font-size:15px;" placeholder="NCM — número (4820.20.00) ou nome (caderno, caneta)">
+            <button type="button" class="btn btn-sm" data-ncm-todos="${l.ncmItem}" title="Põe este NCM em todos os outros itens que ainda estão sem NCM">Usar nos outros sem NCM</button>
+          </div>`:''}`).join('')}
         <div class="modal-actions" style="margin-top:18px;">
           <button class="btn" onclick="document.getElementById('modal-nfe-problemas').remove()">Agora não</button>
           <button class="btn btn-primary" id="nfe-conf-emitir" ${tudoCerto?'':'disabled style="opacity:0.45;cursor:not-allowed;"'}>
@@ -50779,6 +50817,39 @@ function nfeDesenharConferencia(){
         </div>
       </div>
     </div>`;
+
+  /* NCM digitado na lista (itens fora do cadastro): ao escolher/sair do campo, grava e a lista se refaz */
+  modal.querySelectorAll('.nfe-ncm-campo').forEach(campo=>{
+    try{ ligarBuscaNcm(campo.id); }catch(e){}
+    const gravar = ()=>{
+      const ncm = ncmSo8(campo.value);
+      if(!campo.value.trim()) return;
+      if(ncm.length !== 8 || !/^\d+$/.test(campo.value.replace(/[.\s-]/g,''))){
+        if(/\d/.test(campo.value) && ncm.length !== 8) showToast('O NCM tem 8 números (ex.: 4820.20.00).', 'error');
+        return;
+      }
+      nfeGravarNcmItemLivre(orcamento, Number(campo.dataset.item), ncm);
+      nfeRedesenharConferenciaNoLugar();
+    };
+    campo.addEventListener('change', gravar);
+    campo.addEventListener('keydown', ev=>{ if(ev.key === 'Enter' && !document.querySelector('.ncm-sugestao-lista')){ ev.preventDefault(); gravar(); } });
+  });
+  /* mousedown (antes do campo perder o foco): se fosse click, o "change" do
+     campo redesenharia a lista primeiro e o clique cairia no vazio */
+  modal.querySelectorAll('[data-ncm-todos]').forEach(b=>b.addEventListener('mousedown', ev=>{
+    ev.preventDefault();
+    const campo = modal.querySelector('#nfe-ncm-' + b.dataset.ncmTodos);
+    const ncm = ncmSo8(campo ? campo.value : '');
+    if(ncm.length !== 8){ showToast('Primeiro escolha o NCM neste item (8 números).', 'error'); if(campo) campo.focus(); return; }
+    let n = 0;
+    (orcamento.itens||[]).forEach((it, idx)=>{
+      if(STATE.produtos.find(p=>p.id===it.produtoId)) return;
+      if(nfeNcmDoItemLivre(it)) return;
+      nfeGravarNcmItemLivre(orcamento, idx, ncm); n++;
+    });
+    showToast('NCM ' + ncmFormatado(ncm) + ' colocado em ' + n + (n===1?' item.':' itens.') + ' Confira se todos são mesmo desse tipo.', 'success');
+    nfeRedesenharConferenciaNoLugar();
+  }));
 
   const bt = modal.querySelector('#nfe-conf-emitir');
   if(bt && tudoCerto){
@@ -51012,7 +51083,7 @@ function nfeItensParaNota(venda){
     return {
       codigo: nfeCodigoDoProduto(produto, i),
       nome: nfeCampo(it.nome, NFE_LIMITES.produto, `descrição do item "${String(it.nome||'').slice(0,25)}..."`),
-      ncm: produto ? (produto.ncm||'').replace(/\D/g,'') : '',
+      ncm: produto ? (produto.ncm||'').replace(/\D/g,'') : nfeNcmDoItemLivre(it),
       unidade: nfeCampo(it.unidade || 'UN', NFE_LIMITES.unidade),
       quantidade: it.qtd,
       valorUnitario: it.precoUnit,
@@ -68666,7 +68737,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '28/11/2026 10:51';
+const SISTEMA_VERSAO = '30/11/2026 13:07';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
