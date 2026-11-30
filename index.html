@@ -1199,6 +1199,10 @@ body.orc-gaveta-travada{ overflow:hidden; }
     <a class="nav-item" data-page="proposta-licitacao" href="#">
       <span class="ic ic-operacao">⚖️</span> Proposta de Licitação <span class="nav-badge" id="nav-badge-proposta-lic" style="display:none;"></span>
     </a>
+    <!-- 30/11/2026: cotações que o Meta AI acha no Instagram das escolas — separado das licitações -->
+    <a class="nav-item" data-page="cotacoes-instagram" href="#">
+      <span class="ic ic-operacao">📸</span> Cotações Instagram
+    </a>
     <a class="nav-item" data-page="logistica" href="#">
       <span class="ic ic-operacao">🚚</span> Logística
     </a>
@@ -1730,6 +1734,17 @@ body.orc-gaveta-travada{ overflow:hidden; }
         </div>
       </div>
       <div id="armazenamento-content"></div>
+    </section>
+
+    <!-- ============ COTAÇÕES INSTAGRAM (30/11/2026) ============ -->
+    <section class="page" id="page-cotacoes-instagram">
+      <div class="page-header">
+        <div>
+          <h2>📸 Cotações Instagram</h2>
+          <p class="subtitle">O que o Meta AI achou no Instagram das escolas — sem rolar página por página</p>
+        </div>
+      </div>
+      <div id="ci-content"></div>
     </section>
 
     <!-- ============ LICITAÇÕES ============ -->
@@ -2968,7 +2983,8 @@ const MENU_GRUPOS = [
     {id:'g-dash',  ic:'📊', rot:'Dashboard',  membros:['dashboard','lembretes']},
     {id:'orcamentos'},
     {id:'g-log',   ic:'🚚', rot:'Logística',  membros:['logistica','motorista']},
-    {id:'g-lic',   ic:'🏛️', rot:'Licitações', membros:['licitacoes','proposta-licitacao']}
+    {id:'g-lic',   ic:'🏛️', rot:'Licitações', membros:['licitacoes','proposta-licitacao']},
+    {id:'cotacoes-instagram'}
   ]},
   {sec:'Cadastros', itens:[
     {id:'clientes'}, {id:'produtos'},
@@ -4767,6 +4783,341 @@ document.addEventListener('touchstart', e=>{
 }, {passive:true});
 /* ======== fim CONTAGEM COMODATO (provisório) ======== */
 
+
+/* =========================================================
+   COTAÇÕES INSTAGRAM (30/11/2026)
+   "Não quero que essas do Instagram fiquem no mesmo lugar da licitação.
+   O sistema é só pra captação, pra não ficar rolando página por página
+   no Instagram." O Meta AI faz a busca; ela cola a resposta (JSON ou
+   planilha) aqui. A Mizu não duplica, mantém o que já foi decidido e
+   tira o que não atendemos (gás, contabilidade, obra).
+   Andamento: Novas → ⭐ Potencial → 🧾 Orçamento feito (salvou o
+   orçamento escolar aberto daqui) → ✅ Enviado (✓ Enviei no orçamento).
+   🚫 Não vamos participar não volta. Vencidas: passou o "válido até".
+   Mora em STATE.cotacoesInstagram (anda pela nuvem, funciona offline).
+   ========================================================= */
+const CI_PAGINA = 'cotacoes-instagram';
+let CI_ABA = 'novas';
+const CI_ABAS = [['novas','Novas'],['potencial','⭐ Potencial'],['feito','🧾 Orçamento feito'],['enviado','✅ Enviado'],['descartada','🚫 Não vamos participar'],['vencida','Vencidas']];
+const CI_NAO_ATENDE = /\b(gas|glp|botija|botijao|contab\w*|obra|obras|reforma|reformas|construcao|pintura predial|manutencao predial)\b/;
+const CI_TEXTO_META = `Todo dia que eu pedir, faça esta busca e me responda SÓ com o JSON no final, sem texto antes ou depois.
+
+O QUE BUSCAR
+Publicações no Instagram de escolas estaduais de Goiás (colégios estaduais, CEPI, conselhos escolares) com:
+"carta de cotação", "pesquisa de preço", "aviso de contratação", "processo de aquisição", "planilha de pesquisa de preços".
+
+O QUE TIRAR (não mandar)
+- Gás GLP / botijão
+- Contabilidade / serviços contábeis
+- Obra, reforma, construção, pintura de prédio, manutenção predial
+- Publicações vencidas: só mande as que ainda estão dentro do prazo (até 5 dias da publicação ou até a data limite escrita no post).
+
+REGRAS
+- Não invente nada. Se não achar o e-mail, o contato, a cidade ou a quantidade, deixe "" (vazio).
+- O link do Instagram tem que ser o link exato da publicação (não o perfil).
+- Distância: em km, de Rio Verde-GO até a cidade da escola, por estrada (número inteiro).
+- Datas no formato: "2026-11-30". Hora limite no formato "2026-12-02 10:00" (se não tiver hora, use "17:00").
+- Uma linha para cada publicação. Se a mesma escola publicou duas cotações diferentes, mande as duas.
+
+FORMATO DA RESPOSTA (uma lista, mesmo que tenha só uma):
+[
+  {
+    "publicado": "2026-11-30",
+    "valido_ate": "2026-12-02 10:00",
+    "escola": "Nome completo da escola",
+    "cidade": "Cidade",
+    "dist_rio_verde_km": 330,
+    "objeto": "O que querem comprar",
+    "quantidade": "Quantidade ou número de itens, se tiver",
+    "email": "email@seduc.go.gov.br",
+    "contato_nome": "Nome de quem assina ou do responsável, se tiver",
+    "contato_telefone": "(64) 99999-9999 — telefone ou WhatsApp, se tiver",
+    "link_instagram": "https://www.instagram.com/p/..."
+  }
+]
+
+Se não achar nenhuma, responda só: []`;
+
+function ciLista(){ if(!Array.isArray(STATE.cotacoesInstagram)) STATE.cotacoesInstagram = []; return STATE.cotacoesInstagram; }
+function ciNorm(s){ return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function ciLinkNorm(l){
+  let s = String(l || '').trim();
+  if(!/^https?:\/\//i.test(s)) return '';
+  s = s.replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+  return s;
+}
+function ciChaves(c){
+  const k = [];
+  const l = ciLinkNorm(c.link); if(l) k.push('l:' + l);
+  const e = ciNorm(c.escola), o = ciNorm(c.objeto).slice(0, 60);
+  if(e) k.push('e:' + e + '|' + o + '|' + String(c.publicado || '').slice(0, 10));
+  return k;
+}
+/* "2026-12-02 10:00", "2026-12-02 10h", "02/12/2026 10h", "2026-12-02" → ISO local */
+function ciData(txt, horaPadrao){
+  const s = String(txt == null ? '' : txt).trim();
+  if(!s) return '';
+  let a, m, d, h = null, mi = 0, x;
+  if((x = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))){ a = +x[1]; m = +x[2]; d = +x[3]; }
+  else if((x = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))){ d = +x[1]; m = +x[2]; a = +x[3]; if(a < 100) a += 2000; }
+  else return '';
+  const hh = s.replace(/^[^ T]+[ T]?/, '').match(/(\d{1,2})\s*(?:h|:)\s*(\d{2})?/i);
+  if(hh){ h = +hh[1]; mi = hh[2] ? +hh[2] : 0; }
+  if(h == null){ const p = String(horaPadrao || '17:00').split(':'); h = +p[0]; mi = +(p[1] || 0); }
+  const pad = n=>String(n).padStart(2, '0');
+  return `${a}-${pad(m)}-${pad(d)}T${pad(h)}:${pad(mi)}:00`;
+}
+function ciOrc(c){ return c && c.orcamentoId ? (STATE.orcamentos || []).find(o=>o.id === c.orcamentoId) : null; }
+function ciAba(c){
+  if(c.status === 'descartada') return 'descartada';
+  const o = ciOrc(c);
+  if(o) return o.enviadoEm ? 'enviado' : 'feito';
+  if(c.validoAte && new Date(c.validoAte).getTime() < Date.now()) return 'vencida';
+  return c.status === 'potencial' ? 'potencial' : 'novas';
+}
+/* o que vem do Meta AI (JSON, com ou sem texto em volta) */
+function ciLerTexto(txt){
+  const s = String(txt || '');
+  const i = s.indexOf('['), f = s.lastIndexOf(']');
+  let dados = null;
+  if(i >= 0 && f > i){ try{ dados = JSON.parse(s.slice(i, f + 1)); }catch(e){ dados = null; } }
+  if(!dados){ const a = s.indexOf('{'), b = s.lastIndexOf('}'); if(a >= 0 && b > a){ try{ dados = JSON.parse('[' + s.slice(a, b + 1).replace(/}\s*,?\s*{/g, '},{') + ']'); }catch(e){ dados = null; } } }
+  if(!Array.isArray(dados)) return null;
+  return dados.filter(x=>x && typeof x === 'object');
+}
+/* uma linha (do JSON ou da planilha) → cotação */
+function ciDaLinha(r){
+  const v = {};
+  Object.keys(r).forEach(k=>{ v[ciNorm(k).replace(/ /g, '_')] = r[k]; });
+  const pega = (...ks)=>{ for(const k of ks){ if(v[k] != null && String(v[k]).trim() !== '') return String(v[k]).trim(); } return ''; };
+  const dist = parseFloat(String(pega('dist_rio_verde_km','distancia','distancia_km','dist_km')).replace(',', '.'));
+  return {
+    publicado: ciData(pega('publicado','data_publicacao','data'), '08:00').slice(0, 10),
+    validoAte: ciData(pega('valido_ate','validade','prazo','valido'), '17:00'),
+    escola: pega('escola','nome_da_escola','orgao'),
+    cidade: pega('cidade','municipio'),
+    dist: isNaN(dist) ? null : Math.round(dist),
+    objeto: pega('objeto','o_que_querem','descricao'),
+    quantidade: pega('quantidade','qtd','itens'),
+    email: pega('email','e_mail','email_de_envio'),
+    contatoNome: pega('contato_nome','contato','responsavel'),
+    contatoTel: pega('contato_telefone','telefone','whatsapp'),
+    link: pega('link_instagram','link','instagram')
+  };
+}
+function ciImportar(linhas){
+  const r = { novas:0, jaExistiam:0, porAba:{}, fora:0, vencidas:0, semDados:0 };
+  const indice = new Map();
+  ciLista().forEach(c=>ciChaves(c).forEach(k=>indice.set(k, c)));
+  (linhas || []).forEach(linha=>{
+    const n = ciDaLinha(linha);
+    if(!n.escola && !n.link){ r.semDados++; return; }
+    if(CI_NAO_ATENDE.test(ciNorm(n.objeto))){ r.fora++; return; }
+    const achada = ciChaves(n).map(k=>indice.get(k)).find(Boolean);
+    if(achada){
+      /* já existe: NÃO duplica e NÃO mexe no que foi decidido — só completa o que estava vazio */
+      ['email','contatoNome','contatoTel','link','cidade','quantidade','validoAte'].forEach(k=>{ if(!achada[k] && n[k]) achada[k] = n[k]; });
+      if(achada.dist == null && n.dist != null) achada.dist = n.dist;
+      r.jaExistiam++; const a = ciAba(achada); r.porAba[a] = (r.porAba[a] || 0) + 1;
+      ciChaves(achada).forEach(k=>indice.set(k, achada));
+      return;
+    }
+    const nova = Object.assign({ id: uid('ci'), status: 'nova', nota: 'esse ainda não fez', criadoEm: new Date().toISOString() }, n);
+    ciLista().push(nova);
+    ciChaves(nova).forEach(k=>indice.set(k, nova));
+    if(ciAba(nova) === 'vencida') r.vencidas++; else r.novas++;
+  });
+  saveState();
+  return r;
+}
+function ciResumoTexto(r){
+  const nomes = { novas:'nova', potencial:'potencial', feito:'com orçamento feito', enviado:'enviada', descartada:'em "não vamos participar"', vencida:'vencida' };
+  const partes = [`${r.novas} ${r.novas === 1 ? 'nova' : 'novas'}`];
+  if(r.jaExistiam) partes.push(`${r.jaExistiam} já ${r.jaExistiam === 1 ? 'existia' : 'existiam'} (` + Object.keys(r.porAba).map(a=>`${r.porAba[a]} ${nomes[a]}`).join(', ') + ')');
+  if(r.vencidas) partes.push(`${r.vencidas} já ${r.vencidas === 1 ? 'vencida' : 'vencidas'}`);
+  if(r.fora) partes.push(`${r.fora} fora do que atendemos (gás, contabilidade, obra)`);
+  if(r.semDados) partes.push(`${r.semDados} sem escola nem link (ignorada${r.semDados === 1 ? '' : 's'})`);
+  return partes.join(' · ');
+}
+function ciAbrirColar(){
+  document.getElementById('ci-modal-colar')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'ci-modal-colar';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(640px,94vw);max-height:92vh;overflow-y:auto;">
+      <h3 style="margin-top:0;">📥 Colar do Meta AI</h3>
+      <p class="help-text">Cole aqui a resposta do Meta AI (a lista entre <b>[</b> e <b>]</b> — pode colar com o texto em volta) ou escolha uma planilha Excel com as mesmas colunas.</p>
+      <textarea id="ci-colar-txt" style="width:100%;height:220px;font-family:var(--font-num,monospace);font-size:12.5px;padding:9px;border:1px solid var(--border);border-radius:8px;" placeholder='[ { "publicado": "2026-11-30", "escola": "...", ... } ]'></textarea>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <label class="btn btn-sm" style="cursor:pointer;">📄 Escolher planilha<input type="file" id="ci-colar-arq" accept=".xlsx,.xls,.csv,.json,.txt" style="display:none;"></label>
+        <span class="help-text" id="ci-colar-msg" style="margin:0;"></span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" onclick="document.getElementById('ci-modal-colar').remove()">Cancelar</button>
+        <button class="btn btn-primary" id="ci-colar-ok">Trazer pra lista</button>
+      </div></div>`;
+  document.body.appendChild(m);
+  const msg = m.querySelector('#ci-colar-msg');
+  const terminar = (linhas)=>{
+    if(!linhas){ msg.textContent = 'Não achei a lista nesse texto. Copie a resposta inteira do Meta AI, com os colchetes [ ].'; msg.style.color = 'var(--negative)'; return; }
+    const r = ciImportar(linhas);
+    m.remove();
+    CI_ABA = 'novas'; renderCotacoesInstagram();
+    ciMostrarResumo(r);
+  };
+  m.querySelector('#ci-colar-ok').addEventListener('click', ()=>terminar(ciLerTexto(m.querySelector('#ci-colar-txt').value)));
+  m.querySelector('#ci-colar-arq').addEventListener('change', async ev=>{
+    const f = ev.target.files && ev.target.files[0]; if(!f) return;
+    try{
+      if(/\.(json|txt)$/i.test(f.name)){ terminar(ciLerTexto(await f.text())); return; }
+      if(typeof XLSX === 'undefined'){ msg.textContent = 'A leitura de planilha ainda não carregou. Tente de novo em alguns segundos (precisa de internet na primeira vez).'; return; }
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: false });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      terminar(XLSX.utils.sheet_to_json(ws, { defval: '', raw: false }));
+    }catch(e){ msg.textContent = 'Não consegui ler esse arquivo.'; msg.style.color = 'var(--negative)'; }
+  });
+  setTimeout(()=>m.querySelector('#ci-colar-txt').focus(), 50);
+}
+function ciMostrarResumo(r){
+  document.getElementById('ci-modal-resumo')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'ci-modal-resumo';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(480px,94vw);">
+      <h3 style="margin-top:0;">Cotações do dia</h3>
+      <p style="font-size:15px;">${escapeHtml(ciResumoTexto(r))}</p>
+      <p class="help-text">Confira cada uma pelo link do Instagram antes de fazer o orçamento — o Meta AI às vezes erra a data ou o e-mail.</p>
+      <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('ci-modal-resumo').remove()">Ver as novas</button></div></div>`;
+  document.body.appendChild(m);
+}
+async function ciCopiar(txt, recado){
+  try{ await navigator.clipboard.writeText(txt); showToast(recado || 'Copiado.', 'success'); }
+  catch(e){ showToast('Não deu pra copiar automático — segure o dedo no texto pra copiar.', 'info'); }
+}
+function ciMudar(id, status){
+  const c = ciLista().find(x=>x.id === id); if(!c) return;
+  c.status = status; c.decididoEm = new Date().toISOString();
+  saveState(); renderCotacoesInstagram();
+  showToast(status === 'potencial' ? 'Marcada como potencial.' : status === 'descartada' ? 'Foi pra "Não vamos participar" — não volta mais nas próximas buscas.' : 'Voltou pra Novas.', 'success');
+}
+/* 🧾 Fazer orçamento: abre o Orçamento escolar em branco, ligado à cotação */
+function ciFazerOrcamento(id){
+  const c = ciLista().find(x=>x.id === id); if(!c) return;
+  if(c.status !== 'potencial'){ c.status = 'potencial'; c.decididoEm = new Date().toISOString(); }
+  navigateTo('orcamentos');
+  ORC_ESC = orcEscNovo();
+  ORC_ESC.cotacaoInstagramId = c.id;
+  STATE.config.orcamentoModelo = 'escolar';
+  saveState();
+  renderOrcamentos();
+  orcAbrirGaveta('Novo orçamento escolar', c.escola || '');
+}
+/* o lembrete em cima do orçamento escolar enquanto ela preenche */
+function ciBannerHtml(e){
+  if(!e || !e.cotacaoInstagramId) return '';
+  const c = ciLista().find(x=>x.id === e.cotacaoInstagramId); if(!c) return '';
+  const link = /^https:\/\//i.test(c.link || '') ? c.link : '';
+  return `<div class="ci-banner">
+      <div><b>📸 Cotação do Instagram:</b> ${escapeHtml(c.escola || '')}${c.cidade ? ' · ' + escapeHtml(c.cidade) : ''}${c.validoAte ? ' · válido até ' + escapeHtml(orcDataHoraCurta(c.validoAte)) : ''}</div>
+      ${c.objeto ? `<div class="help-text" style="margin:2px 0 0;">${escapeHtml(c.objeto)}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+        ${link ? `<a class="btn btn-sm" href="${escapeAttr(link)}" target="_blank" rel="noopener">Abrir no Instagram ↗</a>` : ''}
+        ${c.email ? `<button type="button" class="btn btn-sm" onclick="ciCopiar(${escapeAttr(JSON.stringify(c.email))}, 'E-mail copiado.')">📋 ${escapeHtml(c.email)}</button>` : ''}
+        ${c.contatoTel ? `<button type="button" class="btn btn-sm" onclick="ciCopiar(${escapeAttr(JSON.stringify(c.contatoTel))}, 'Telefone copiado.')">📞 ${escapeHtml(c.contatoNome ? c.contatoNome + ' · ' : '')}${escapeHtml(c.contatoTel)}</button>` : ''}
+      </div>
+      <div class="help-text" style="margin:6px 0 0;">Quando salvar, ela vai pra "Orçamento feito" em Cotações Instagram.</div>
+    </div>`;
+}
+/* salvou o orçamento escolar aberto daqui: a cotação vira "Orçamento feito" */
+function ciLigarOrcamento(cotacaoId, orcamento){
+  if(!cotacaoId || !orcamento) return;
+  const c = ciLista().find(x=>x.id === cotacaoId); if(!c) return;
+  c.orcamentoId = orcamento.id; c.feitoEm = c.feitoEm || new Date().toISOString();
+  if(c.status !== 'descartada') c.status = 'potencial';
+}
+function ciCardHtml(c){
+  const aba = ciAba(c), o = ciOrc(c);
+  const link = /^https:\/\//i.test(c.link || '') ? c.link : '';
+  const cont = (aba === 'novas' || aba === 'potencial') && c.validoAte && typeof orcContagemPrazo === 'function' ? orcContagemPrazo(c.validoAte) : null;
+  let h = `<div class="ci-card ci-${aba}" data-ci="${escapeAttr(c.id)}">
+    <div class="ci-topo"><div style="flex:1;min-width:0;"><div class="ci-escola">${escapeHtml(c.escola || '(sem nome)')}</div>
+      <div class="ci-sub">${escapeHtml(c.cidade || 'cidade?')}${c.dist != null ? ' · ' + c.dist + ' km de Rio Verde' : ''}${c.publicado ? ' · publicado ' + escapeHtml(fmtDate(c.publicado)) : ''}</div></div>
+      ${cont ? `<span class="orc-contagem ci-prazo" data-prazo="${escapeAttr(c.validoAte)}" style="color:${cont.cor};">${escapeHtml(cont.texto)}</span>` : (c.validoAte ? `<span class="ci-prazo" style="color:var(--ink-faint);">até ${escapeHtml(orcDataHoraCurta(c.validoAte))}</span>` : '')}
+    </div>
+    <div class="ci-objeto">${escapeHtml(c.objeto || '—')}${c.quantidade ? ` <span class="ci-qtd">· ${escapeHtml(c.quantidade)}</span>` : ''}</div>
+    <div class="ci-contatos">
+      ${link ? `<a class="btn btn-sm" href="${escapeAttr(link)}" target="_blank" rel="noopener">Abrir no Instagram ↗</a>` : '<span class="help-text" style="margin:0;">sem link</span>'}
+      ${c.email ? `<button type="button" class="btn btn-sm" data-copiar="${escapeAttr(c.email)}" data-recado="E-mail copiado.">✉️ ${escapeHtml(c.email)}</button>` : ''}
+      ${c.contatoNome || c.contatoTel ? `<button type="button" class="btn btn-sm" data-copiar="${escapeAttr(c.contatoTel || c.contatoNome)}" data-recado="${c.contatoTel ? 'Telefone copiado.' : 'Nome copiado.'}">📞 ${escapeHtml([c.contatoNome, c.contatoTel].filter(Boolean).join(' · '))}</button>` : ''}
+    </div>`;
+  if(o){
+    h += `<div class="ci-orc">${o.enviadoEm ? `✅ Enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}` : '🧾 Orçamento feito'} · <b>nº ${escapeHtml(String(o.numero || ''))}</b>
+      <button type="button" class="btn btn-sm" data-acao="abrir-orc">👁 Abrir orçamento</button></div>`;
+  }else if(aba === 'descartada'){
+    h += `<div class="ci-acoes"><button type="button" class="btn btn-sm" data-acao="nova">↩ Reconsiderar</button></div>`;
+  }else{
+    h += `<div class="ci-acoes">
+      ${aba !== 'potencial' ? '<button type="button" class="btn btn-sm" data-acao="potencial">⭐ Potencial</button>' : '<button type="button" class="btn btn-sm" data-acao="nova">↩ Voltar pra Novas</button>'}
+      <button type="button" class="btn btn-sm btn-primary" data-acao="orcamento">🧾 Fazer orçamento</button>
+      <button type="button" class="btn btn-sm ci-nao" data-acao="descartada">🚫 Não vamos participar</button>
+    </div>`;
+  }
+  return h + '</div>';
+}
+function renderCotacoesInstagram(){
+  ciEstilo();
+  const box = document.getElementById('ci-content'); if(!box) return;
+  const todas = ciLista();
+  const cont = {}; CI_ABAS.forEach(([a])=>cont[a] = 0);
+  todas.forEach(c=>{ cont[ciAba(c)]++; });
+  const daAba = todas.filter(c=>ciAba(c) === CI_ABA);
+  const t = c=>c.validoAte ? new Date(c.validoAte).getTime() : Infinity;
+  if(CI_ABA === 'novas' || CI_ABA === 'potencial') daAba.sort((a,b)=>t(a) - t(b));
+  else daAba.sort((a,b)=>String(b.decididoEm || b.feitoEm || b.criadoEm || '').localeCompare(String(a.decididoEm || a.feitoEm || a.criadoEm || '')));
+  box.innerHTML = `<div class="ci-barra">
+      <button type="button" class="btn btn-primary" id="ci-btn-colar">📥 Colar do Meta AI</button>
+      <button type="button" class="btn" id="ci-btn-texto" title="Copia o texto que se manda pro Meta AI">📋 Texto pro Meta AI</button>
+    </div>
+    <div class="ci-abas">${CI_ABAS.map(([a, r])=>`<button type="button" class="ci-aba" data-aba="${a}" aria-pressed="${a === CI_ABA}">${r} <b>${cont[a]}</b></button>`).join('')}</div>
+    <div id="ci-lista">${daAba.length ? daAba.map(ciCardHtml).join('')
+      : `<div class="empty-state"><div class="ic">📸</div><p>${todas.length ? 'Nada nesta aba.' : 'Nenhuma cotação ainda. Peça a busca ao Meta AI (botão "📋 Texto pro Meta AI") e cole a resposta em "📥 Colar do Meta AI".'}</p></div>`}</div>`;
+  box.querySelector('#ci-btn-colar').onclick = ciAbrirColar;
+  box.querySelector('#ci-btn-texto').onclick = ()=>ciCopiar(CI_TEXTO_META, 'Texto pro Meta AI copiado — cole lá no chat.');
+  box.querySelectorAll('.ci-aba').forEach(b=>b.onclick = ()=>{ CI_ABA = b.dataset.aba; renderCotacoesInstagram(); });
+  box.querySelector('#ci-lista').addEventListener('click', ev=>{
+    const b = ev.target.closest('button'); if(!b) return;
+    if(b.dataset.copiar){ ciCopiar(b.dataset.copiar, b.dataset.recado); return; }
+    const card = b.closest('.ci-card'); if(!card) return;
+    const id = card.dataset.ci, a = b.dataset.acao;
+    if(a === 'potencial' || a === 'descartada' || a === 'nova') ciMudar(id, a);
+    if(a === 'orcamento') ciFazerOrcamento(id);
+    if(a === 'abrir-orc'){ const c = ciLista().find(x=>x.id === id); if(c && c.orcamentoId){ navigateTo('orcamentos'); editarOrcamento(c.orcamentoId); } }
+  });
+}
+RENDERERS[CI_PAGINA] = renderCotacoesInstagram;
+function ciEstilo(){
+  if(document.getElementById('ci-estilo')) return;
+  const s = document.createElement('style'); s.id = 'ci-estilo';
+  s.textContent = `
+.ci-barra{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+.ci-abas{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:10px;padding-bottom:2px;}.ci-abas::-webkit-scrollbar{display:none;}
+.ci-aba{flex:none;border:1px solid var(--border);background:#fff;border-radius:999px;font:inherit;font-size:12.5px;padding:5px 12px;cursor:pointer;white-space:nowrap;}
+.ci-aba[aria-pressed="true"]{background:#1b2328;color:#fff;border-color:#1b2328;}
+.ci-card{background:#fff;border:1px solid var(--border);border-left:4px solid #0081a8;border-radius:0 10px 10px 0;padding:10px 12px;margin-bottom:8px;}
+.ci-card.ci-potencial{border-left-color:#EF9F27;}.ci-card.ci-feito{border-left-color:#7f77dd;}.ci-card.ci-enviado{border-left-color:#639922;}
+.ci-card.ci-descartada,.ci-card.ci-vencida{border-left-color:#b4b2a9;opacity:.85;}
+.ci-topo{display:flex;gap:10px;align-items:flex-start;}
+.ci-escola{font-weight:700;font-size:14px;line-height:1.3;}
+.ci-sub{font-size:12px;color:var(--ink-faint);margin-top:1px;}
+.ci-prazo{font-size:12px;font-weight:700;white-space:nowrap;}
+.ci-objeto{font-size:13px;margin:6px 0;}.ci-qtd{color:var(--ink-faint);}
+.ci-contatos,.ci-acoes{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+.ci-acoes{margin-top:8px;}
+.ci-nao{color:var(--negative)!important;}
+.ci-orc{margin-top:8px;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.ci-banner{background:#f3fafc;border:1px solid #b5d4f4;border-left:4px solid #0081a8;border-radius:0 10px 10px 0;padding:10px 12px;margin-bottom:12px;font-size:13px;}
+`;
+  document.head.appendChild(s);
+}
+/* ======== fim COTAÇÕES INSTAGRAM ======== */
 
 /* =========================================================
    ORÇAMENTO ASSINADO GUARDADO (27/11/2026)
@@ -16101,7 +16452,7 @@ function orcEscolarMontar(){
 function orcEscDesenhar(){
   const alvo = document.getElementById('orc-escolar');
   if(!alvo) return;
-  preservandoRolagem(()=>{ alvo.innerHTML = orcEscHtml(); });
+  preservandoRolagem(()=>{ alvo.innerHTML = (typeof ciBannerHtml === 'function' ? ciBannerHtml(orcEsc()) : '') + orcEscHtml(); });
 }
 
 function orcEscHtml(){
@@ -16540,21 +16891,27 @@ function orcEscSalvar(){
     temComissao: orcEscNum(e.comissaoPct) > 0,
     itens, escolar
   };
+  if(e.cotacaoInstagramId) dados.cotacaoInstagramId = e.cotacaoInstagramId;
 
+  let salvo = null;
   if(e.id){
     const o = STATE.orcamentos.find(x=>x.id === e.id);
     if(!o){ showToast('Orçamento não encontrado.', 'error'); ORC_ESC = null; return; }
     Object.assign(o, dados);
     if(o.status === 'pre_venda' || o.status === 'rascunho') o.status = 'pendente';
+    salvo = o;
     showToast('Orçamento escolar atualizado.', 'success');
   }else{
-    STATE.orcamentos.push(Object.assign({
+    salvo = Object.assign({
       id: uid('orc'), pagadorId: null, repassePct: null,
       condicaoPagamento: 'vista', formaPagamento: 'vista',
       status: 'pendente', criadoEm: new Date().toISOString()
-    }, dados));
+    }, dados);
+    STATE.orcamentos.push(salvo);
     showToast('Orçamento escolar salvo.', 'success');
   }
+  /* veio de Cotações Instagram: a cotação vira "Orçamento feito" (30/11/2026) */
+  if(e.cotacaoInstagramId && typeof ciLigarOrcamento === 'function') ciLigarOrcamento(e.cotacaoInstagramId, salvo);
   saveState();
   ORC_ESC = null;
   renderOrcamentos();
@@ -16572,7 +16929,8 @@ function orcEscEditar(id){
     itens: (s.itens || []).map(it=>({ ...it })), pctTodos: s.pctTodos != null ? s.pctTodos : '',
     freteFornecedor: s.freteFornecedor || 0, freteCliente: s.freteCliente || 0,
     comissaoPct: s.comissaoPct != null ? s.comissaoPct : ORC_ESC_COMISSAO_PADRAO,
-    impostoPct: s.impostoPct != null ? s.impostoPct : ORC_ESC_IMPOSTO_PADRAO
+    impostoPct: s.impostoPct != null ? s.impostoPct : ORC_ESC_IMPOSTO_PADRAO,
+    cotacaoInstagramId: o.cotacaoInstagramId || null
   };
   STATE.config.orcamentoModelo = 'escolar';
   saveState();
@@ -20843,7 +21201,12 @@ function renderListaOrcamentos(){
           : (sit==='a_enviar' ? orcPrazoEnvioHtml(o)
           : (statusEntrega!=='nenhum' ? rotuloStatusEntrega(o)
           : (o.escolar && o.enviadoEm ? `<span style="color:var(--positive);font-weight:600;">✓ Enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}</span>`
-          : '<span style="color:var(--ink-faint);">—</span>'))));
+          /* 30/11/2026: todo escolar ainda não enviado tem o ✓ Enviei, mesmo sem prazo de envio */
+          : (o.escolar ? `<button class="btn btn-sm" style="padding:1px 8px;font-size:11.5px;line-height:1.5;" onclick="orcMarcarEnviado('${o.id}')">✓ Enviei</button>`
+          : '<span style="color:var(--ink-faint);">—</span>')))))
+      /* a data de envio fica à vista mesmo quando a linha já fala da entrega ou da venda */
+      + (o.escolar && o.enviadoEm && (notaCancelada || jaConvertido || statusEntrega!=='nenhum')
+          ? `<div class="help-text" style="margin:0;color:var(--positive);">✓ Enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}</div>` : '');
     const corVend = orcCorVendedor(o.vendedor);
 
     return `
@@ -23900,12 +24263,15 @@ function calcularRoteiro(entregasParaRoteiro){
   // o roteiro ainda funciona, só que sem garantia de começar pelo ponto
   // mais próximo de onde o entregador realmente sai (fica igual antes:
   // começa pelo primeiro ponto que tiver coordenada disponível).
-  let atualLat = STATE.config.lojaLat!=null ? STATE.config.lojaLat : null;
-  let atualLng = STATE.config.lojaLng!=null ? STATE.config.lojaLng : null;
+  /* 30/11/2026: sai de onde ela escolheu (loja ou "onde estou agora") e a
+     conta é em TEMPO PELAS RUAS quando já se conhece (rotaCusto) */
+  const partida = rotaPartida();
+  let atualLat = partida ? partida.lat : null;
+  let atualLng = partida ? partida.lng : null;
 
   function distanciaAte(ponto){
     if(atualLat==null || ponto.lat==null || ponto.lng==null) return Infinity; // sem coordenada = vai pro fim da fila, não trava o roteiro
-    return distanciaKm(atualLat, atualLng, ponto.lat, ponto.lng);
+    return rotaCusto(atualLat, atualLng, ponto.lat, ponto.lng);
   }
 
   // pontos SEM coordenada (não geocodificados) ficam de lado, adicionados
@@ -23997,7 +24363,157 @@ function calcularRoteiro(entregasParaRoteiro){
   // aparecem à parte, como pendência a resolver, não fazem parte da rota
   const entregasBloqueadas = entregasPendentes.filter(e=>e.itensRestantes.size>0);
 
-  return { roteiro: otimizarRoteiro2opt(roteiro), entregasBloqueadas };
+  const fim = rotaVoltaPraLoja() ? rotaLoja() : null;
+  /* vários começos: o "mais perto primeiro" e algumas ordens sorteadas
+     (sempre coletando antes de entregar); fica a que der a rota mais curta */
+  let otimizado = otimizarRoteiro2opt(roteiro, partida, fim);
+  if(roteiro.length >= 4 && roteiro.length <= 40){
+    let melhorCusto = rotaCustoTotal(otimizado, partida, fim);
+    let semente = roteiro.length * 7919 + 17;
+    const sorteio = ()=>{ semente = (semente * 9301 + 49297) % 233280; return semente / 233280; };
+    for(let t = 0; t < 8; t++){
+      const inicioAlt = rotaOrdemSorteada(roteiro, sorteio);
+      if(!inicioAlt) break;
+      const cand = otimizarRoteiro2opt(inicioAlt, partida, fim);
+      const c = rotaCustoTotal(cand, partida, fim);
+      if(c < melhorCusto - 0.5){ otimizado = cand; melhorCusto = c; }
+    }
+  }
+  /* pede as distâncias pelas ruas que ainda faltam (em segundo plano);
+     quando chegarem, a tela se refaz sozinha com a rota pelas ruas */
+  rotaGarantirRuas([partida, fim].concat(otimizado));
+  return { roteiro: otimizado, entregasBloqueadas };
+}
+
+/* =========================================================
+   ROTA MAIS EFICAZ (30/11/2026)
+   "Parece que não seria a melhor rota — analise ponto de partida,
+   entrega, coleta, pra que seja mais eficaz." O que mudou:
+   · a conta é em TEMPO PELAS RUAS (OSRM, o mesmo serviço grátis que já
+     dava os km do PDF), guardado no aparelho; sem internet, a linha reta
+     ×1,3 a 30 km/h, como antes;
+   · a VOLTA PRA LOJA entra na conta (o motorista volta) — a rota termina
+     perto de casa em vez de no ponto mais longe;
+   · o acabamento, além de inverter trechos (2-opt), MUDA PARADAS DE LUGAR
+     (uma, duas ou três seguidas) — é o que resolve "coleta antes da
+     entrega" sem desistir;
+   · ponto de partida: a loja (padrão) ou "onde estou agora" (GPS do
+     aparelho, vale 6 horas).
+   ========================================================= */
+const ROTA_CACHE_KEY = 'mizu_rota_ruas_v1';
+let ROTA_CACHE = null;
+function rotaCache(){
+  if(!ROTA_CACHE){ try{ ROTA_CACHE = JSON.parse(localStorage.getItem(ROTA_CACHE_KEY) || '{}') || {}; }catch(e){ ROTA_CACHE = {}; } }
+  return ROTA_CACHE;
+}
+function rotaChave(lat, lng){ return Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5); }
+/* custo de A até B, em segundos */
+function rotaCusto(aLat, aLng, bLat, bLng){
+  if(aLat == null || aLng == null || bLat == null || bLng == null) return Infinity;
+  const c = rotaCache()[rotaChave(aLat, aLng) + '>' + rotaChave(bLat, bLng)];
+  if(typeof c === 'number') return c;
+  return distanciaKm(aLat, aLng, bLat, bLng) * 1.3 / 30 * 3600;
+}
+function rotaCustoTotal(ordem, inicio, fim){
+  let total = 0, lat = inicio ? inicio.lat : null, lng = inicio ? inicio.lng : null;
+  for(const p of ordem){
+    if(lat != null && p.lat != null && p.lng != null) total += rotaCusto(lat, lng, p.lat, p.lng);
+    if(p.lat != null && p.lng != null){ lat = p.lat; lng = p.lng; }
+  }
+  if(fim && lat != null) total += rotaCusto(lat, lng, fim.lat, fim.lng);
+  return total;
+}
+/* uma ordem sorteada que respeita "coleta antes da entrega dela" (a mesma
+   regra do calcularRoteiro: entrega espera as coletas dos itens dela;
+   entrega avulsa de tarefa espera as coletas da tarefa) */
+function rotaOrdemSorteada(roteiro, sorteio){
+  const resto = roteiro.slice(), ordem = [], coletado = new Set();
+  const feitasServ = new Map(), precisaServ = new Map();
+  let soltasFeitas = 0; const soltas = roteiro.filter(s=>s.tipo==='avulsa' && s.papel==='coleta' && !s.servicoId).length;
+  roteiro.forEach(s=>{ if(s.tipo==='avulsa' && s.papel==='coleta' && s.servicoId) precisaServ.set(s.servicoId, (precisaServ.get(s.servicoId)||0)+1); });
+  const pode = s=>{
+    if(s.tipo==='entrega') return (s.itens||[]).every(it=>!it.origemTipo || !it.origemId || it.origemTipo==='dep' || coletado.has(`${it.origemTipo}:${it.origemId}`));
+    if(s.tipo==='avulsa' && s.papel==='entrega') return s.servicoId ? (feitasServ.get(s.servicoId)||0) >= (precisaServ.get(s.servicoId)||0) : soltasFeitas >= soltas;
+    return true;
+  };
+  while(resto.length){
+    const cand = resto.filter(pode);
+    if(!cand.length) return null;
+    const e = cand[Math.floor(sorteio() * cand.length)];
+    resto.splice(resto.indexOf(e), 1); ordem.push(e);
+    if(e.tipo==='coleta') coletado.add(e.chave);
+    if(e.tipo==='avulsa' && e.papel==='coleta'){ if(e.servicoId) feitasServ.set(e.servicoId, (feitasServ.get(e.servicoId)||0)+1); else soltasFeitas++; }
+  }
+  return ordem;
+}
+function rotaLoja(){
+  return (STATE.config.lojaLat != null && STATE.config.lojaLng != null) ? { lat: STATE.config.lojaLat, lng: STATE.config.lojaLng, nome: 'Loja' } : null;
+}
+function rotaVoltaPraLoja(){ return STATE.config.rotaVoltaLoja !== false; }
+const ROTA_GPS_KEY = 'mizu_rota_gps_v1';
+function rotaGpsGuardado(){
+  try{
+    const g = JSON.parse(localStorage.getItem(ROTA_GPS_KEY) || 'null');
+    if(g && g.lat != null && Date.now() - g.em < 6 * 3600000) return g;
+  }catch(e){}
+  return null;
+}
+function rotaPartida(){
+  if(STATE.config.rotaPartida === 'gps'){
+    const g = rotaGpsGuardado();
+    if(g) return { lat: g.lat, lng: g.lng, nome: 'Onde você está', gps: true };
+  }
+  return rotaLoja();
+}
+function rotaPegarGps(){
+  return new Promise((ok, falha)=>{
+    if(!navigator.geolocation){ falha(new Error('sem GPS')); return; }
+    navigator.geolocation.getCurrentPosition(p=>{
+      const g = { lat: p.coords.latitude, lng: p.coords.longitude, em: Date.now() };
+      try{ localStorage.setItem(ROTA_GPS_KEY, JSON.stringify(g)); }catch(e){}
+      ok(g);
+    }, e=>falha(e), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
+let ROTA_TENTOU = {};
+async function rotaGarantirRuas(pontos){
+  try{
+    const vistos = new Map();
+    (pontos || []).forEach(p=>{ if(p && p.lat != null && p.lng != null) vistos.set(rotaChave(p.lat, p.lng), [Number(p.lng), Number(p.lat)]); });
+    const chaves = [...vistos.keys()];
+    if(chaves.length < 2 || chaves.length > 90) return;
+    const cache = rotaCache();
+    const falta = chaves.some(a=>chaves.some(b=>a !== b && typeof cache[a + '>' + b] !== 'number'));
+    if(!falta) return;
+    if(typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const assinatura = chaves.slice().sort().join(';');
+    if(ROTA_TENTOU[assinatura] && Date.now() - ROTA_TENTOU[assinatura] < 600000) return;
+    ROTA_TENTOU[assinatura] = Date.now();
+    const coords = chaves.map(k=>vistos.get(k).join(',')).join(';');
+    const ctl = new AbortController(); setTimeout(()=>ctl.abort(), 9000);
+    const r = await fetch('https://router.project-osrm.org/table/v1/driving/' + coords + '?annotations=duration', { signal: ctl.signal });
+    const d = await r.json();
+    if(!d || d.code !== 'Ok' || !Array.isArray(d.durations)) return;
+    if(Object.keys(cache).length > 20000){ ROTA_CACHE = {}; }
+    const c2 = rotaCache();
+    chaves.forEach((a, i)=>chaves.forEach((b, j)=>{
+      const v = d.durations[i] && d.durations[i][j];
+      if(i !== j && typeof v === 'number') c2[a + '>' + b] = Math.round(v);
+    }));
+    try{ localStorage.setItem(ROTA_CACHE_KEY, JSON.stringify(c2)); }catch(e){}
+    rotaRedesenharSePuder();
+  }catch(e){ /* sem internet / servidor fora: segue com a linha reta */ }
+}
+function rotaRedesenharSePuder(){
+  try{
+    const ativa = document.querySelector('.page.active');
+    const pagina = ativa ? ativa.id.replace('page-', '') : '';
+    if(pagina !== 'logistica' && pagina !== 'motorista') return;
+    if(document.querySelector('.modal-overlay.open')) return;
+    const foco = document.activeElement;
+    if(foco && ['INPUT','SELECT','TEXTAREA'].includes(foco.tagName) && ativa.contains(foco)) return;
+    RENDERERS[pagina] && RENDERERS[pagina]();
+  }catch(e){}
 }
 
 // Segunda etapa de otimização (2-opt): o algoritmo guloso acima escolhe
@@ -24008,13 +24524,17 @@ function calcularRoteiro(entregasParaRoteiro){
 // precedência: uma entrega só pode vir depois de TODAS as coletas de que
 // ela depende. Roda algumas passadas (limitadas, pra não travar a tela em
 // rotas muito grandes) até não conseguir mais encurtar o trajeto.
-function otimizarRoteiro2opt(roteiro){
-  if(roteiro.length<4) return roteiro; // rotas curtas não têm o que reordenar
+function otimizarRoteiro2opt(roteiro, inicio, fim){
+  if(roteiro.length<2) return roteiro; // uma parada só não tem o que reordenar
 
   const dependenciasPorEntrega = new Map(); // orcamentoId -> Set de chaves de coleta necessárias
   roteiro.forEach(stop=>{
     if(stop.tipo==='entrega'){
-      const chaves = new Set((stop.itens||[]).filter(it=>it.origemTipo&&it.origemId).map(it=>`${it.origemTipo}:${it.origemId}`));
+      /* o que sai do depósito da Mizu ('dep') não espera coleta nenhuma —
+         antes entrava aqui como dependência que nunca era "coletada", e o
+         acabamento recusava TODA troca: a rota ficava só no primeiro chute
+         (30/11/2026) */
+      const chaves = new Set((stop.itens||[]).filter(it=>it.origemTipo&&it.origemId&&it.origemTipo!=='dep').map(it=>`${it.origemTipo}:${it.origemId}`));
       dependenciasPorEntrega.set(stop.orcamentoId, chaves);
     }
   });
@@ -24060,36 +24580,57 @@ function otimizarRoteiro2opt(roteiro){
     return true;
   }
 
+  /* custo total: da partida, parada a parada, e a volta pra loja (se volta) */
   function distanciaTotalRota(ordem){
     let total = 0;
-    let lat = STATE.config.lojaLat, lng = STATE.config.lojaLng;
+    let lat = inicio ? inicio.lat : null, lng = inicio ? inicio.lng : null;
     for(const stop of ordem){
       if(lat!=null && lng!=null && stop.lat!=null && stop.lng!=null){
-        total += distanciaKm(lat, lng, stop.lat, stop.lng);
+        total += rotaCusto(lat, lng, stop.lat, stop.lng);
       }
       if(stop.lat!=null && stop.lng!=null){ lat = stop.lat; lng = stop.lng; }
     }
+    if(fim && lat!=null && lng!=null) total += rotaCusto(lat, lng, fim.lat, fim.lng);
     return total;
   }
 
   let melhor = [...roteiro];
   let melhorDist = distanciaTotalRota(melhor);
+  const tenta = (candidato)=>{
+    if(!precedenciaValida(candidato)) return false;
+    const dist = distanciaTotalRota(candidato);
+    if(dist < melhorDist - 0.5){ melhor = candidato; melhorDist = dist; return true; }
+    return false;
+  };
   let melhorou = true;
   let passadas = 0;
-  const LIMITE_PASSADAS = 25; // segurança: evita travar a tela em rotas muito grandes
+  const LIMITE_PASSADAS = 30; // segurança: evita travar a tela em rotas muito grandes
   while(melhorou && passadas < LIMITE_PASSADAS){
     melhorou = false;
     passadas++;
+    /* 2-opt: inverte um trecho */
     for(let i=0; i<melhor.length-1; i++){
       for(let j=i+1; j<melhor.length; j++){
-        const candidato = melhor.slice(0,i).concat(melhor.slice(i,j+1).reverse(), melhor.slice(j+1));
-        if(!precedenciaValida(candidato)) continue;
-        const dist = distanciaTotalRota(candidato);
-        if(dist < melhorDist - 0.001){
-          melhor = candidato;
-          melhorDist = dist;
-          melhorou = true;
+        if(tenta(melhor.slice(0,i).concat(melhor.slice(i,j+1).reverse(), melhor.slice(j+1)))) melhorou = true;
+      }
+    }
+    /* Or-opt: tira 1, 2 ou 3 paradas seguidas e põe em outro lugar —
+       puxar uma coleta pra antes, levar uma entrega pra depois */
+    for(let tam=1; tam<=3; tam++){
+      for(let i=0; i+tam<=melhor.length; i++){
+        const bloco = melhor.slice(i, i+tam);
+        const resto = melhor.slice(0, i).concat(melhor.slice(i+tam));
+        for(let k=0; k<=resto.length; k++){
+          if(k === i) continue;
+          if(tenta(resto.slice(0, k).concat(bloco, resto.slice(k)))) { melhorou = true; break; }
         }
+      }
+    }
+    /* troca: duas paradas trocam de lugar */
+    for(let i=0; i<melhor.length-1; i++){
+      for(let j=i+1; j<melhor.length; j++){
+        const c = melhor.slice(); const tmp = c[i]; c[i] = c[j]; c[j] = tmp;
+        if(tenta(c)) melhorou = true;
       }
     }
   }
@@ -24112,6 +24653,16 @@ function renderLogistica(){
         <button type="button" class="btn" id="logistica-loja-btn-mapa">📍 Localizar no mapa</button>
       </div>
       <div id="logistica-loja-mapa-status" style="font-size:12px;color:var(--ink-faint);margin-top:6px;">${STATE.config.lojaLat?`Localização salva (${STATE.config.lojaLat.toFixed(5)}, ${STATE.config.lojaLng.toFixed(5)})`:'Localização ainda não definida — o roteiro vai começar pelo ponto mais conveniente disponível, sem garantia de ser o mais próximo da loja.'}</div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px;">Sair de
+          <select id="rota-partida" style="width:auto;">
+            <option value="loja" ${STATE.config.rotaPartida!=='gps'?'selected':''}>🏪 Loja</option>
+            <option value="gps" ${STATE.config.rotaPartida==='gps'?'selected':''}>📍 Onde estou agora (GPS)</option>
+          </select></label>
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px;"><input type="checkbox" id="rota-volta" ${rotaVoltaPraLoja()?'checked':''}> Voltar pra loja no fim (entra na conta)</label>
+        <span id="rota-partida-status" style="font-size:12px;color:var(--ink-faint);">${STATE.config.rotaPartida==='gps' ? (rotaGpsGuardado() ? 'Saindo de onde você estava às ' + new Date(rotaGpsGuardado().em).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : 'GPS ainda não pego — usando a loja') : ''}</span>
+      </div>
+      <div style="font-size:12px;color:var(--ink-faint);margin-top:6px;">A ordem é calculada pelo tempo nas ruas (quando há internet) — coletas antes das entregas que dependem delas.</div>
     </div>`;
 
   // Sem entrega nenhuma ainda dá roteiro, se houver parada avulsa: ir ao
@@ -24344,6 +24895,19 @@ function ativarCardPartidaLogistica(){
     STATE.config.lojaEndereco = document.getElementById('logistica-loja-endereco').value.trim();
     saveState();
   });
+  /* ponto de partida e volta pra loja (30/11/2026) */
+  const sel = document.getElementById('rota-partida');
+  if(sel) sel.addEventListener('change', async ()=>{
+    STATE.config.rotaPartida = sel.value; saveState();
+    if(sel.value === 'gps'){
+      const st = document.getElementById('rota-partida-status'); if(st) st.textContent = 'Pegando a sua localização…';
+      try{ await rotaPegarGps(); showToast('Rota recalculada saindo de onde você está.', 'success'); }
+      catch(e){ showToast('Não consegui pegar a localização (permissão do GPS). Usando a loja.', 'error'); }
+    }
+    renderLogistica();
+  });
+  const volta = document.getElementById('rota-volta');
+  if(volta) volta.addEventListener('change', ()=>{ STATE.config.rotaVoltaLoja = volta.checked; saveState(); renderLogistica(); });
 }
 
 // Marca a entrega de um orçamento como concluída — some do roteiro ativo,
@@ -24970,14 +25534,15 @@ function roteiroLinkMaps(p){
 async function roteiroKmTotal(roteiro){
   const pts = roteiro.filter(p=>p.lat != null && p.lng != null).map(p=>[p.lng, p.lat]);
   const temLoja = STATE.config.lojaLat != null && STATE.config.lojaLng != null;
-  const trajeto = temLoja ? [[STATE.config.lojaLng, STATE.config.lojaLat]].concat(pts, [[STATE.config.lojaLng, STATE.config.lojaLat]]) : pts;
+  const ini = rotaPartida(), fimL = rotaVoltaPraLoja() ? rotaLoja() : null;
+  const trajeto = (ini ? [[ini.lng, ini.lat]] : []).concat(pts, fimL ? [[fimL.lng, fimL.lat]] : []);
   if(trajeto.length < 2) return '';
   try{
     const ctl = new AbortController(); setTimeout(()=>ctl.abort(), 6000);
     const url = 'https://router.project-osrm.org/route/v1/driving/' + trajeto.map(c=>c.join(',')).join(';') + '?overview=false';
     const d = await (await fetch(url, { signal: ctl.signal })).json();
     const km = d && d.routes && d.routes[0] ? d.routes[0].distance / 1000 : null;
-    if(km != null) return `~${km.toFixed(1)} km${temLoja ? ' (saindo e voltando pra loja)' : ''}`;
+    if(km != null) return `~${km.toFixed(1)} km${ini && ini.gps ? (fimL ? ' (saindo de onde você estava e voltando pra loja)' : ' (saindo de onde você estava)') : (temLoja ? (fimL ? ' (saindo e voltando pra loja)' : ' (saindo da loja)') : '')}`;
   }catch(e){}
   let km = 0;
   for(let i = 1; i < trajeto.length; i++) km += distanciaKm(trajeto[i-1][1], trajeto[i-1][0], trajeto[i][1], trajeto[i][0]);
@@ -68737,7 +69302,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '30/11/2026 13:07';
+const SISTEMA_VERSAO = '30/11/2026 15:21';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
