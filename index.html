@@ -6872,6 +6872,18 @@ function abrirFormCliente(id, onCriado){
               <label>Pessoa de contato</label>
               <input type="text" id="f-pessoa-contato" value="${cliente?escapeAttr(cliente.pessoaContato||''):''}">
             </div>
+            <!-- 01/12/2026: empresas do mesmo grupo — o Histórico do orçamento junta a última/penúltima compra delas -->
+            <div class="field" style="grid-column:1/-1;">
+              <label>Grupo de empresas</label>
+              <div id="f-grupo-lista" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;"></div>
+              <select id="f-grupo-add">
+                <option value="">— ligar a outra empresa do mesmo grupo —</option>
+                ${(STATE.clientes||[]).filter(c=>!cliente || c.id!==cliente.id).slice()
+                  .sort((a,b)=>String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR'))
+                  .map(c=>`<option value="${escapeAttr(c.id)}">${escapeHtml(c.nome||'')}</option>`).join('')}
+              </select>
+              <div class="help-text">Só junta o histórico de preços no orçamento (última e penúltima compra das empresas do grupo). CNPJ, nota, contas e prazo continuam separados.</div>
+            </div>
             <div class="field">
               <label>Tipo de cliente <span class="req">*</span></label>
               <select id="f-tipo">
@@ -7170,6 +7182,36 @@ function abrirFormCliente(id, onCriado){
     buscarCnpjEPreencher._t = setTimeout(()=>buscarCnpjEPreencher(true), 600);
   });
 
+  /* GRUPO DE EMPRESAS: no cliente que já existe liga na hora; no novo,
+     guarda e liga quando salvar */
+  let grupoPendenteId = null;
+  const pintarGrupo = ()=>{
+    const box = document.getElementById('f-grupo-lista'); if(!box) return;
+    const ids = cliente ? cliGrupoIds(cliente.id).filter(i=>i !== cliente.id) : (grupoPendenteId ? cliGrupoIds(grupoPendenteId) : []);
+    box.innerHTML = ids.length
+      ? ids.map(i=>`<span class="badge badge-neutral" style="display:inline-flex;gap:6px;align-items:center;padding:4px 8px;">${escapeHtml(cliNomeCurto(i))}
+          <button type="button" class="btn btn-sm" data-tirar-grupo="${escapeAttr(i)}" style="padding:0 6px;line-height:1.4;" title="Tirar do grupo">✕</button></span>`).join('')
+      : '<span class="help-text" style="margin:0;">Nenhuma empresa ligada.</span>';
+    box.querySelectorAll('[data-tirar-grupo]').forEach(b=>b.addEventListener('click', ()=>{
+      const alvo = (STATE.clientes||[]).find(x=>x.id === b.dataset.tirarGrupo);
+      if(!cliente){ grupoPendenteId = null; pintarGrupo(); return; }
+      cliGrupoTirar(alvo); saveState(); pintarGrupo();
+      showToast(cliNomeCurto(alvo.id) + ' saiu do grupo.', 'success');
+    }));
+  };
+  CAMPOS_DE_CLIENTE['f-grupo-add'] = 'Digite o nome da outra empresa do grupo...';
+  try{ ligarSugestaoCliente('f-grupo-add', CAMPOS_DE_CLIENTE['f-grupo-add']); }catch(err){}
+  const selGrupo = document.getElementById('f-grupo-add');
+  if(selGrupo) selGrupo.addEventListener('change', ()=>{
+    const outro = (STATE.clientes||[]).find(x=>x.id === selGrupo.value);
+    if(!outro) return;
+    if(cliente){ cliGrupoLigar(cliente, outro); saveState(); showToast('Ligado ao grupo: ' + cliNomeCurto(outro.id) + '.', 'success'); }
+    else grupoPendenteId = outro.id;
+    selGrupo.value = ''; const sug = document.getElementById('f-grupo-add-sug'); if(sug) sug.value = '';
+    pintarGrupo();
+  });
+  pintarGrupo();
+
   document.getElementById('form-cliente').addEventListener('submit', (e)=>{
     e.preventDefault();
     const nome = document.getElementById('f-nome').value.trim();
@@ -7266,6 +7308,7 @@ function abrirFormCliente(id, onCriado){
       data.criadoEm = todayISO();
       STATE.clientes.push(data);
       clienteFinal = data;
+      if(grupoPendenteId){ const outro = STATE.clientes.find(x=>x.id === grupoPendenteId); if(outro) cliGrupoLigar(data, outro); }
       showToast('Cliente cadastrado.', 'success');
     }
     sincronizarPagadoresDeClientes(STATE);
@@ -14473,16 +14516,56 @@ function idsEquivalentesProduto(produtoId){
   return ids;
 }
 
+/* =========================================================
+   GRUPO DE EMPRESAS (01/12/2026)
+   "Tem empresas que fazem parte de um mesmo grupo — às vezes fazemos um
+   orçamento pra cada empresa. O histórico de produtos vendidos deveria
+   ser unificado." Ligadas no cadastro do cliente (cliente.grupoEmpresas,
+   um id comum). SÓ junta a última e a penúltima compra do Histórico no
+   orçamento — o Recusado continua de cada cliente, o Máx. de todos, e
+   CNPJ, nota, contas e prazo continuam separados.
+   ========================================================= */
+function cliGrupoIds(clienteId){
+  const c = (STATE.clientes||[]).find(x=>x.id === clienteId);
+  if(!c || !c.grupoEmpresas) return [clienteId];
+  return (STATE.clientes||[]).filter(x=>x.grupoEmpresas === c.grupoEmpresas).map(x=>x.id);
+}
+function cliGrupoLigar(a, b){
+  if(!a || !b || a === b) return;
+  const alvo = a.grupoEmpresas || b.grupoEmpresas || ('grp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+  [a.grupoEmpresas, b.grupoEmpresas].forEach(g=>{
+    if(g && g !== alvo) (STATE.clientes||[]).forEach(x=>{ if(x.grupoEmpresas === g) x.grupoEmpresas = alvo; });
+  });
+  a.grupoEmpresas = alvo; b.grupoEmpresas = alvo;
+}
+function cliGrupoTirar(c){
+  if(!c || !c.grupoEmpresas) return;
+  const g = c.grupoEmpresas; delete c.grupoEmpresas;
+  const resto = (STATE.clientes||[]).filter(x=>x.grupoEmpresas === g);
+  if(resto.length === 1) delete resto[0].grupoEmpresas;   /* grupo de um só não é grupo */
+}
+function cliNomeCurto(clienteId){
+  const c = (STATE.clientes||[]).find(x=>x.id === clienteId);
+  return c ? (c.nomeFantasia || c.nome || '') : '';
+}
+/* "· EMPRESA B" quando o preço veio de outra empresa do grupo */
+function histDeQuem(item, clienteId){
+  if(!item || !item.clienteId || item.clienteId === clienteId) return '';
+  return ' · ' + cliNomeCurto(item.clienteId);
+}
+
 // (última/penúltima venda pro cliente selecionado + maior preço já vendido no geral)
 function getHistoricoPrecoItem(clienteId, produtoId){
   const equivalentes = idsEquivalentesProduto(produtoId);
+  /* última e penúltima: do GRUPO de empresas (01/12/2026) */
+  const doGrupo = new Set(cliGrupoIds(clienteId));
   const vendasDoCliente = STATE.vendas
-    .filter(v=>v.clienteId===clienteId && v.status!=='cancelada')
+    .filter(v=>doGrupo.has(v.clienteId) && v.status!=='cancelada')
     .sort((a,b)=>b.data<a.data?-1:1); // mais recente primeiro
   const precosCliente = [];
   vendasDoCliente.forEach(v=>{
     (v.itens||[]).forEach(it=>{
-      if(equivalentes.has(it.produtoId)) precosCliente.push({ data: v.data, precoUnit: it.precoUnit });
+      if(equivalentes.has(it.produtoId)) precosCliente.push({ data: v.data, precoUnit: it.precoUnit, clienteId: v.clienteId });
     });
   });
 
@@ -14575,8 +14658,9 @@ function filtrarPorTextoFuzzy(lista, texto, getNome){
 function getHistoricoComprasCliente(clienteId){
   if(!clienteId) return [];
   const porProduto = {}; // produtoId -> { produtoId, nome, datas: [{data, precoUnit}] }
+  const doGrupo = new Set(cliGrupoIds(clienteId));   /* produtos comprados por qualquer empresa do grupo */
   STATE.vendas
-    .filter(v=>v.clienteId===clienteId && v.status!=='cancelada')
+    .filter(v=>doGrupo.has(v.clienteId) && v.status!=='cancelada')
     .sort((a,b)=>b.data<a.data?-1:1) // mais recente primeiro
     .forEach(v=>{
       (v.itens||[]).forEach(it=>{
@@ -14803,8 +14887,8 @@ function abrirHistoricoComprasCliente(clienteId, destino){
     tbody.innerHTML = itensFiltrados.map(({h,idx})=>{
       const est = estadoLinhas[idx];
       const precosTexto = [
-        h.ultima ? fmtMoney(h.ultima.precoUnit) : '—',
-        h.penultima ? fmtMoney(h.penultima.precoUnit) : '—',
+        h.ultima ? fmtMoney(h.ultima.precoUnit) + (histDeQuem(h.ultima, clienteId) ? ' (' + histDeQuem(h.ultima, clienteId).slice(3) + ')' : '') : '—',
+        h.penultima ? fmtMoney(h.penultima.precoUnit) + (histDeQuem(h.penultima, clienteId) ? ' (' + histDeQuem(h.penultima, clienteId).slice(3) + ')' : '') : '—',
         h.maisCaro!=null ? fmtMoney(h.maisCaro) : '—'
       ].join(' · ');
       const orfao = !h.produtoExiste;
@@ -15141,8 +15225,8 @@ function renderVenda(){
     if(!hist.ultima && hist.maisCaro==null && !hist.recusado){ box.style.display='none'; return; }
 
     const partes = [];
-    if(hist.ultima) partes.push(`Última venda p/ este cliente: <strong>${fmtMoney(hist.ultima.precoUnit)}</strong> (${fmtDate(hist.ultima.data)})`);
-    if(hist.penultima) partes.push(`Penúltima: <strong>${fmtMoney(hist.penultima.precoUnit)}</strong> (${fmtDate(hist.penultima.data)})`);
+    if(hist.ultima) partes.push(`Última venda p/ este cliente${cliGrupoIds(clienteId).length > 1 ? ' (ou do grupo)' : ''}: <strong>${fmtMoney(hist.ultima.precoUnit)}</strong> (${fmtDate(hist.ultima.data)}${escapeHtml(histDeQuem(hist.ultima, clienteId))})`);
+    if(hist.penultima) partes.push(`Penúltima: <strong>${fmtMoney(hist.penultima.precoUnit)}</strong> (${fmtDate(hist.penultima.data)}${escapeHtml(histDeQuem(hist.penultima, clienteId))})`);
     if(hist.maisCaro!=null) partes.push(`Mais caro já vendido: <strong>${fmtMoney(hist.maisCaro)}</strong>`);
     /* O que ele JÁ RECUSOU fecha a conta: é o teto que esse cliente
        disse que não paga. Em vermelho pra não passar batido. */
@@ -19146,8 +19230,8 @@ function mostrarHistoricoPrecoItemOrcamento(produtoId){
   if(!hist.ultima && hist.maisCaro==null && !hist.recusado){ box.style.display='none'; return; }
 
   const partes = [];
-  if(hist.ultima) partes.push(`Última venda p/ este cliente: <strong>${fmtMoney(hist.ultima.precoUnit)}</strong> (${fmtDate(hist.ultima.data)})`);
-  if(hist.penultima) partes.push(`Penúltima: <strong>${fmtMoney(hist.penultima.precoUnit)}</strong> (${fmtDate(hist.penultima.data)})`);
+  if(hist.ultima) partes.push(`Última venda p/ este cliente${cliGrupoIds(clienteId).length > 1 ? ' (ou do grupo)' : ''}: <strong>${fmtMoney(hist.ultima.precoUnit)}</strong> (${fmtDate(hist.ultima.data)}${escapeHtml(histDeQuem(hist.ultima, clienteId))})`);
+  if(hist.penultima) partes.push(`Penúltima: <strong>${fmtMoney(hist.penultima.precoUnit)}</strong> (${fmtDate(hist.penultima.data)}${escapeHtml(histDeQuem(hist.penultima, clienteId))})`);
   if(hist.maisCaro!=null) partes.push(`Mais caro já vendido: <strong>${fmtMoney(hist.maisCaro)}</strong>`);
   if(hist.recusado) partes.push(`<span style="color:#C4483D;">Recusou por <strong>${fmtMoney(hist.recusado.precoUnit)}</strong> (${fmtDate(hist.recusado.data)}${hist.recusado.numero!=null?' · orç. #'+escapeHtml(String(hist.recusado.numero)):''})</span>`);
 
@@ -69302,7 +69386,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '30/11/2026 15:21';
+const SISTEMA_VERSAO = '01/12/2026 17:03';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
