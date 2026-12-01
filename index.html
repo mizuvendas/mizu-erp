@@ -1259,6 +1259,9 @@ body.orc-gaveta-travada{ overflow:hidden; }
     <a class="nav-item" data-page="vendas-cliente" href="#">
       <span class="ic ic-relatorios">👥</span> Vendas por Cliente
     </a>
+    <a class="nav-item" data-page="vendas-vendedor" href="#">
+      <span class="ic ic-relatorios">🧑‍💼</span> Vendas por Vendedor
+    </a>
     <a class="nav-item" data-page="sugestao-compra" href="#">
       <span class="ic ic-relatorios">🛒</span> Sugestão de Compra
     </a>
@@ -1590,6 +1593,17 @@ body.orc-gaveta-travada{ overflow:hidden; }
         </div>
       </div>
       <div id="vendas-cliente-content"></div>
+    </section>
+
+    <!-- 01/12/2026: relatório por vendedor (orçamentos, vendas, comissão, gráficos) -->
+    <section class="page" id="page-vendas-vendedor">
+      <div class="page-header">
+        <div>
+          <h2>Vendas por Vendedor</h2>
+          <p class="subtitle">Orçamentos e vendas de cada vendedor no período — aguardando, aprovados, concluídas, conversão e comissão</p>
+        </div>
+      </div>
+      <div id="vendas-vendedor-content"></div>
     </section>
 
     <!-- ============ SUGESTÃO DE COMPRA ============ -->
@@ -2824,7 +2838,18 @@ function mostrarNotificacaoGlobal(titulo, mensagem, tipo, aoClicar){
     el.addEventListener('click', ()=>{ aoClicar(); el.remove(); });
   }
   box.appendChild(el);
+  /* FECHA SOZINHA (01/12/2026): "quando o entregador marca que entregou,
+     a notificação fica o tempo inteiro — quero que feche sozinha depois de
+     um tempo, coisa rápida" (e o anotado de 27/11: "pra eu não ter que
+     fechar uma por uma"). Some em 8 s; com o mouse em cima, espera. */
+  let restam = NOTIF_GLOBAL_SEGUNDOS * 1000, inicio = Date.now(), t = null;
+  const sumir = ()=>{ el.style.transition = 'opacity .35s, transform .35s'; el.style.opacity = '0'; el.style.transform = 'translateX(16px)'; setTimeout(()=>el.remove(), 380); };
+  const contar = ()=>{ inicio = Date.now(); t = setTimeout(sumir, restam); };
+  el.addEventListener('mouseenter', ()=>{ clearTimeout(t); restam = Math.max(1500, restam - (Date.now() - inicio)); });
+  el.addEventListener('mouseleave', contar);
+  contar();
 }
+var NOTIF_GLOBAL_SEGUNDOS = 8;
 
 // Lembrete de backup GLOBAL: como os dados ficam só neste navegador (não tem
 // servidor por trás), perder o navegador/computador sem nunca ter exportado
@@ -2976,7 +3001,7 @@ const RENDERERS = {}; // preenchido nas próximas partes
    aba só ficam escondidos (.nav-sub) e aparecem quando se procura no
    menu.
    ========================================================= */
-const MENU_RELATORIOS = ['analise-vendas','vendas-cliente','sugestao-compra','imposto-simples',
+const MENU_RELATORIOS = ['analise-vendas','vendas-cliente','vendas-vendedor','sugestao-compra','imposto-simples',
   'saude-margem','auditoria','rentabilidade-canal','historico-precos'];
 const MENU_GRUPOS = [
   {sec:'Dia a dia', itens:[
@@ -3019,6 +3044,7 @@ const MENU_ABA_ROTULO = {
 const MENU_REL_DESC = {
   'analise-vendas':'Quanto vendeu, por período, produto e vendedor',
   'vendas-cliente':'Quem compra mais e quem sumiu',
+  'vendas-vendedor':'Orçamentos, vendas e comissão de cada vendedor',
   'sugestao-compra':'O que está acabando e quanto comprar',
   'imposto-simples':'Imposto do mês e faixa do Simples',
   'saude-margem':'Produtos vendidos com margem baixa',
@@ -5120,6 +5146,156 @@ function ciEstilo(){
 /* ======== fim COTAÇÕES INSTAGRAM ======== */
 
 /* =========================================================
+   RELATÓRIO: VENDAS POR VENDEDOR (01/12/2026)
+   "Filtrar cada vendedor (Gilberto Neto, Gilberto Geraldo...), ver os
+   valores do que está pra ser aprovado, do que já foi aprovado, filtrar
+   por data, puxar a comissão do funcionário e acompanhar o volume de
+   cada um — gráfico de pizza ou os outros tipos, como os gráficos de hoje."
+   Base: os ORÇAMENTOS (todos têm vendedor) + as vendas lançadas direto
+   (Lançar Venda) que têm vendedor. Situação = orcSituacao; valor =
+   calcularVenda().bruto; comissão = calcularVenda().comissao das vendas
+   concluídas. Orçamento conta pela data dele; venda concluída, pela data
+   da venda.
+   ========================================================= */
+let VV_FILTRO = { vendedor:'', periodo:'mes', ini:'', fim:'' };
+const VV_SITS = [['aguardando','Aguardando o cliente','#C98A2C'],['aprovado','Aprovados','#2E7D5B'],['entrega','Em entrega','#0081A7'],['concluida','Vendas concluídas','#1B4B5A'],['recusado','Recusados','#C4483D']];
+function vvNome(n){ return String(n || '').trim().toUpperCase() || '(sem vendedor)'; }
+function vvPeriodo(){
+  const f = VV_FILTRO, hoje = new Date(), y = hoje.getFullYear(), m = hoje.getMonth();
+  const iso = d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  if(f.periodo === 'hoje') return { ini: todayISO(), fim: todayISO(), rot: 'hoje' };
+  if(f.periodo === 'mes') return { ini: iso(new Date(y, m, 1)), fim: iso(new Date(y, m+1, 0)), rot: hoje.toLocaleDateString('pt-BR', { month:'long', year:'numeric' }) };
+  if(f.periodo === 'mes-passado') return { ini: iso(new Date(y, m-1, 1)), fim: iso(new Date(y, m, 0)), rot: new Date(y, m-1, 1).toLocaleDateString('pt-BR', { month:'long', year:'numeric' }) };
+  if(f.periodo === '3meses') return { ini: iso(new Date(y, m-2, 1)), fim: iso(new Date(y, m+1, 0)), rot: 'últimos 3 meses' };
+  if(f.periodo === 'ano') return { ini: `${y}-01-01`, fim: `${y}-12-31`, rot: String(y) };
+  return { ini: f.ini || '0000-01-01', fim: f.fim || '9999-12-31', rot: (f.ini ? fmtDate(f.ini) : 'início') + ' a ' + (f.fim ? fmtDate(f.fim) : 'hoje') };
+}
+/* cada registro: { vendedor, sit, data, valor, comissao, clienteId, numero, tipo } */
+function vvRegistros(){
+  const regs = [];
+  const vendaDoOrc = new Set();
+  (STATE.orcamentos || []).forEach(o=>{
+    if(o.origemLicitacao) return;
+    const sit = orcSituacao(o);
+    if(sit === 'rascunho' || sit === 'cancelada') return;
+    if(o.vendaGeradaId) vendaDoOrc.add(o.vendaGeradaId);
+    let data = String(o.data || ''), venda = null;
+    if(sit === 'concluida' && o.vendaGeradaId){
+      venda = (STATE.vendas || []).find(v=>v.id === o.vendaGeradaId);
+      if(venda && venda.data) data = String(venda.data);
+    }
+    let c; try{ c = calcularVenda(venda || o); }catch(e){ c = { bruto: 0, comissao: 0 }; }
+    regs.push({ vendedor: vvNome(o.vendedor), sit: sit === 'a_enviar' ? 'aguardando' : sit, data: data.slice(0,10),
+      valor: c.bruto || 0, comissao: sit === 'concluida' ? (c.comissao || 0) : 0, clienteId: o.clienteId, numero: o.numero, tipo: 'orc', id: o.id });
+  });
+  (STATE.vendas || []).forEach(v=>{
+    if(v.status === 'cancelada' || vendaDoOrc.has(v.id) || !String(v.vendedor || '').trim()) return;
+    let c; try{ c = calcularVenda(v); }catch(e){ c = { bruto: 0, comissao: 0 }; }
+    regs.push({ vendedor: vvNome(v.vendedor), sit: 'concluida', data: String(v.data || '').slice(0,10), valor: c.bruto || 0,
+      comissao: c.comissao || 0, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
+  });
+  return regs;
+}
+function vvResumo(regs){
+  const por = {};
+  regs.forEach(r=>{
+    const p = por[r.vendedor] || (por[r.vendedor] = { vendedor: r.vendedor, n:{}, v:{}, comissao: 0, total: 0, nTotal: 0 });
+    p.n[r.sit] = (p.n[r.sit] || 0) + 1; p.v[r.sit] = (p.v[r.sit] || 0) + r.valor;
+    p.comissao += r.comissao; p.total += r.valor; p.nTotal++;
+  });
+  return Object.values(por).sort((a,b)=>(b.v.concluida || 0) - (a.v.concluida || 0) || b.total - a.total);
+}
+function renderVendasVendedor(){
+  const box = document.getElementById('vendas-vendedor-content'); if(!box) return;
+  const todos = vvRegistros();
+  const nomes = [...new Set(todos.map(r=>r.vendedor))].filter(n=>n !== '(sem vendedor)').sort();
+  const per = vvPeriodo();
+  let regs = todos.filter(r=>r.data >= per.ini && r.data <= per.fim);
+  if(VV_FILTRO.vendedor) regs = regs.filter(r=>r.vendedor === VV_FILTRO.vendedor);
+  const res = vvResumo(regs);
+  const tot = { n:{}, v:{}, comissao: 0 };
+  res.forEach(p=>{ VV_SITS.forEach(([s])=>{ tot.n[s] = (tot.n[s]||0) + (p.n[s]||0); tot.v[s] = (tot.v[s]||0) + (p.v[s]||0); }); tot.comissao += p.comissao; });
+  const decididos = (tot.n.concluida||0) + (tot.n.recusado||0);
+  const conv = decididos ? Math.round(100 * (tot.n.concluida||0) / decididos) : null;
+  const card = (rot, n, v, cor, sub)=>`<div class="kpi-card" style="border-top:3px solid ${cor};"><div class="kpi-label">${rot}</div><div class="kpi-value">${fmtMoney(v||0)}</div><div class="kpi-sub">${sub != null ? sub : (n||0) + ((n||0) === 1 ? ' orçamento' : ' orçamentos')}</div></div>`;
+  box.innerHTML = `
+    <div class="card">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <div class="field" style="margin:0;min-width:180px;"><label>Vendedor</label>
+          <select id="vv-vendedor"><option value="">Todos</option>${nomes.map(n=>`<option value="${escapeAttr(n)}" ${VV_FILTRO.vendedor===n?'selected':''}>${escapeHtml(n)}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0;min-width:170px;"><label>Período</label>
+          <select id="vv-periodo">${[['hoje','Hoje'],['mes','Este mês'],['mes-passado','Mês passado'],['3meses','Últimos 3 meses'],['ano','Este ano'],['custom','Escolher datas']].map(([v,r])=>`<option value="${v}" ${VV_FILTRO.periodo===v?'selected':''}>${r}</option>`).join('')}</select></div>
+        <div class="field" style="margin:0;${VV_FILTRO.periodo==='custom'?'':'display:none;'}" id="vv-datas"><label>De / até</label>
+          <div style="display:flex;gap:6px;"><input type="date" id="vv-ini" value="${escapeAttr(VV_FILTRO.ini)}"><input type="date" id="vv-fim" value="${escapeAttr(VV_FILTRO.fim)}"></div></div>
+        <div class="help-text" style="margin:0 0 8px;">${escapeHtml(per.rot)}${VV_FILTRO.vendedor ? ' · ' + escapeHtml(VV_FILTRO.vendedor) : ' · todos os vendedores'}</div>
+      </div>
+    </div>
+    <div class="kpi-row">
+      ${card('Aguardando o cliente', tot.n.aguardando, tot.v.aguardando, '#C98A2C')}
+      ${card('Aprovados (pra faturar)', tot.n.aprovado, tot.v.aprovado, '#2E7D5B')}
+      ${card('Em entrega', tot.n.entrega, tot.v.entrega, '#0081A7')}
+      ${card('Vendas concluídas', tot.n.concluida, tot.v.concluida, '#1B4B5A', (tot.n.concluida||0) + ((tot.n.concluida||0) === 1 ? ' venda' : ' vendas'))}
+      ${card('Recusados', tot.n.recusado, tot.v.recusado, '#C4483D')}
+      <div class="kpi-card" style="border-top:3px solid #7f77dd;"><div class="kpi-label">Comissão (das vendas concluídas)</div><div class="kpi-value">${fmtMoney(tot.comissao)}</div>
+        <div class="kpi-sub">${conv == null ? 'conversão: —' : 'conversão ' + conv + '% (concluídas ÷ concluídas + recusados)'}</div></div>
+    </div>
+    <div class="charts-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:14px;">
+      <div class="card"><h3>Vendas concluídas por vendedor <span class="hint">R$ no período</span></h3><div class="chart-box" style="height:280px;"><canvas id="vv-graf-vendas"></canvas></div></div>
+      <div class="card"><h3>Orçamentos por vendedor <span class="hint">R$ por situação</span></h3><div class="chart-box" style="height:280px;"><canvas id="vv-graf-orc"></canvas></div></div>
+    </div>
+    <div class="card"><h3>Vendas concluídas mês a mês <span class="hint">cada linha um vendedor — últimos 6 meses</span></h3><div class="chart-box" style="height:260px;"><canvas id="vv-graf-meses"></canvas></div></div>
+    <div class="card">
+      <h3>Por vendedor <span class="hint">orçamentos pela data deles; vendas concluídas pela data da venda</span></h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Vendedor</th><th class="num">Aguardando</th><th class="num">Aprovados</th><th class="num">Em entrega</th><th class="num">Recusados</th><th class="num">Vendas concluídas</th><th class="num">Conversão</th><th class="num">Ticket médio</th><th class="num">Comissão</th></tr></thead>
+        <tbody>${res.length ? res.map(p=>{
+          const dec = (p.n.concluida||0) + (p.n.recusado||0);
+          const cel = s=>`<td class="num">${fmtMoney(p.v[s]||0)}<div class="help-text" style="margin:0;">${p.n[s]||0}</div></td>`;
+          return `<tr><td><b>${escapeHtml(p.vendedor)}</b></td>${cel('aguardando')}${cel('aprovado')}${cel('entrega')}${cel('recusado')}${cel('concluida')}
+            <td class="num">${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
+            <td class="num">${p.n.concluida ? fmtMoney((p.v.concluida||0)/p.n.concluida) : '—'}</td>
+            <td class="num"><b>${fmtMoney(p.comissao)}</b></td></tr>`;
+        }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--ink-faint);padding:16px;">Nada neste período.</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    ${VV_FILTRO.vendedor ? `<div class="card"><h3>Orçamentos e vendas de ${escapeHtml(VV_FILTRO.vendedor)} <span class="hint">${escapeHtml(per.rot)}</span></h3>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th></tr></thead><tbody>
+      ${regs.slice().sort((a,b)=>b.data.localeCompare(a.data)).map(r=>{
+        const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
+        const s = VV_SITS.find(x=>x[0] === r.sit);
+        return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : (r.tipo === 'venda' ? 'venda' : '—')}</td>
+          <td>${escapeHtml(cli ? cli.nome : '—')}</td><td><span style="color:${s ? s[2] : 'inherit'};font-weight:600;">${escapeHtml(s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit)}</span></td>
+          <td class="num">${fmtMoney(r.valor)}</td><td class="num">${r.comissao ? fmtMoney(r.comissao) : '—'}</td></tr>`;
+      }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
+      </tbody></table></div></div>` : ''}`;
+  box.querySelector('#vv-vendedor').onchange = e=>{ VV_FILTRO.vendedor = e.target.value; renderVendasVendedor(); };
+  box.querySelector('#vv-periodo').onchange = e=>{ VV_FILTRO.periodo = e.target.value; renderVendasVendedor(); };
+  ['vv-ini','vv-fim'].forEach(id=>{ const el = box.querySelector('#' + id); if(el) el.onchange = ()=>{ VV_FILTRO[id === 'vv-ini' ? 'ini' : 'fim'] = el.value; renderVendasVendedor(); }; });
+
+  /* gráficos (o seletor de tipo — pizza, barras, linha — vem do criarGraficoSeguro) */
+  const cores = ['#1B4B5A','#C98A2C','#2E7D5B','#7f77dd','#C4483D','#0081A7','#D4537E','#888780'];
+  const vendedores = res.map(p=>p.vendedor);
+  criarGraficoSeguro('vv-graf-vendas', { type:'doughnut',
+    data:{ labels: vendedores, datasets:[{ data: res.map(p=>Math.round((p.v.concluida||0)*100)/100), backgroundColor: vendedores.map((_,i)=>cores[i % cores.length]) }] },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' }, tooltip:{ callbacks:{ label: c=>`${c.label}: ${fmtMoney(c.parsed || 0)}` } } } } });
+  criarGraficoSeguro('vv-graf-orc', { type:'bar',
+    data:{ labels: vendedores, datasets: VV_SITS.map(([s, r, cor])=>({ label: r, data: res.map(p=>Math.round((p.v[s]||0)*100)/100), backgroundColor: cor })) },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' } }, scales:{ x:{ stacked:true }, y:{ stacked:true } } } });
+  const hoje = new Date(), meses = [];
+  for(let i = 5; i >= 0; i--){ const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1); meses.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`); }
+  let base = todos.filter(r=>r.sit === 'concluida');
+  if(VV_FILTRO.vendedor) base = base.filter(r=>r.vendedor === VV_FILTRO.vendedor);
+  const nomesMes = [...new Set(base.map(r=>r.vendedor))].sort();
+  criarGraficoSeguro('vv-graf-meses', { type:'line',
+    data:{ labels: meses.map(m=>new Date(m + '-15T12:00:00').toLocaleDateString('pt-BR', { month:'short', year:'2-digit' })),
+      datasets: nomesMes.map((n,i)=>({ label: n, data: meses.map(m=>Math.round(base.filter(r=>r.vendedor === n && r.data.slice(0,7) === m).reduce((s,r)=>s + r.valor, 0)*100)/100),
+        borderColor: cores[i % cores.length], backgroundColor: cores[i % cores.length], tension: .25 })) },
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' } } } });
+}
+RENDERERS['vendas-vendedor'] = renderVendasVendedor;
+/* ======== fim VENDAS POR VENDEDOR ======== */
+
+/* =========================================================
    ORÇAMENTO ASSINADO GUARDADO (27/11/2026)
    "Assinei, e depois não tem como baixar o assinado — tenho que assinar
    de novo e sai com outra data." Agora o PDF assinado fica guardado
@@ -6387,22 +6563,26 @@ function renderClientes(){
     return;
   }
 
+  /* 01/12/2026: "cliente inativo nem precisa; o radar é interessante, mas
+     mudar a forma; a lista de clientes é super importante". O card de
+     inativos saiu e o Radar de risco virou filtro em cima da lista. */
+  const contRisco = { atencao:0, alto:0 };
+  STATE.clientes.forEach(c=>{ const r = analisarPadraoCliente(c.id).risco; if(r === 'atencao' || r === 'alto') contRisco[r]++; });
   box.innerHTML = `
-    ${renderRadarRiscoClientes()}
-    <div class="card">
-      <h3>💤 Clientes Inativos
-        <span class="hint">sem comprar há
-          <input type="number" id="clientes-dias-inativo" min="1" value="${STATE.config.diasClienteInativo||60}" style="width:54px;padding:2px 4px;font-size:12px;">
-          dias ou mais</span>
-      </h3>
-      <div id="clientes-inativos-lista"></div>
-    </div>
     <div class="card">
       <h3>Lista de Clientes <span class="hint">"Padrão de Compra" mostra o ritmo médio dele e se está atrasado em relação ao próprio histórico</span></h3>
-      <div class="field" style="max-width:340px;margin-bottom:12px;">
-        <label>🔍 Buscar cliente</label>
-        <input type="text" id="clientes-busca" placeholder="Nome, documento, contato ou cidade...">
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px;">
+        <div class="field" style="flex:1 1 260px;max-width:340px;margin:0;">
+          <label>🔍 Buscar cliente</label>
+          <input type="text" id="clientes-busca" placeholder="Nome, documento, contato ou cidade...">
+        </div>
+        <div id="clientes-radar" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" title="Radar de risco: clientes comprando num ritmo mais espaçado do que o costume deles">
+          <span class="help-text" style="margin:0 4px 0 0;">📡 Radar:</span>
+          ${[['','Todos'],['atencao',`⚠️ Atenção (${contRisco.atencao})`],['alto',`🔴 Alto risco (${contRisco.alto})`]].map(([v,r])=>
+            `<button type="button" class="btn btn-sm${clientesFiltroRisco===v?' btn-primary':''}" data-risco="${v}">${r}</button>`).join('')}
+        </div>
       </div>
+      ${clientesFiltroRisco ? '<p class="help-text" style="margin:-4px 0 10px;">💡 Esses clientes normalmente compram num ritmo, e já passou bem mais tempo que o esperado desde a última compra — bom momento pra entrar em contato.</p>' : ''}
       <div class="table-wrap">
         <table class="data-table" id="tbl-clientes">
           <thead>
@@ -6436,16 +6616,17 @@ function renderClientes(){
     renderTabelaClientes();
   });
 
-  renderClientesInativos();
-  document.getElementById('clientes-dias-inativo').addEventListener('change', (e)=>{
-    const dias = parseInt(e.target.value);
-    STATE.config.diasClienteInativo = (dias>0) ? dias : 60;
-    saveState();
-    renderClientesInativos();
-  });
+  document.querySelectorAll('#clientes-radar [data-risco]').forEach(b=>b.addEventListener('click', ()=>{
+    clientesFiltroRisco = b.dataset.risco;
+    getPaginacao('clientes').paginaAtual = 0;
+    const busca = document.getElementById('clientes-busca').value;
+    renderClientes();
+    const campo = document.getElementById('clientes-busca'); if(campo) campo.value = busca;
+  }));
 
   renderTabelaClientes();
 }
+let clientesFiltroRisco = '';
 
 function renderClientesInativos(){
   const box = document.getElementById('clientes-inativos-lista');
@@ -6518,6 +6699,10 @@ function renderTabelaClientes(){
   /* Por PALAVRA, não pela frase inteira: "ribeiro oscar" e "oscar ribeiro"
      acham o mesmo cliente, e cada palavra pode estar num campo diferente
      (nome numa, cidade noutra). */
+  if(typeof clientesFiltroRisco !== 'undefined' && clientesFiltroRisco){
+    clientes = clientes.filter(c=>c.padrao && c.padrao.risco === clientesFiltroRisco)
+      .sort((a,b)=>(b.padrao.diasDesdeUltima/b.padrao.intervaloMedioDias) - (a.padrao.diasDesdeUltima/a.padrao.intervaloMedioDias));
+  }
   const palavrasBusca = palavrasDeBusca(clientesBuscaTexto);
   if(palavrasBusca.length){
     clientes = clientes.filter(c=>{
@@ -6872,6 +7057,10 @@ function abrirFormCliente(id, onCriado){
               <label>Pessoa de contato</label>
               <input type="text" id="f-pessoa-contato" value="${cliente?escapeAttr(cliente.pessoaContato||''):''}">
             </div>
+            ${cliente && Array.isArray(cliente.contatos) && cliente.contatos.length > 1 ? `<div class="field" style="grid-column:1/-1;">
+              <label>Outros contatos <span class="help-text" style="margin:0;">(do 📝 Observações e contatos do orçamento)</span></label>
+              <div class="help-text" style="margin:0;">${cliente.contatos.slice(1).map(c=>escapeHtml([c.nome, c.fone].filter(Boolean).join(' · '))).join('<br>')}</div>
+            </div>` : ''}
             <!-- 01/12/2026: empresas do mesmo grupo — o Histórico do orçamento junta a última/penúltima compra delas -->
             <div class="field" style="grid-column:1/-1;">
               <label>Grupo de empresas</label>
@@ -7192,6 +7381,14 @@ function abrirFormCliente(id, onCriado){
       ? ids.map(i=>`<span class="badge badge-neutral" style="display:inline-flex;gap:6px;align-items:center;padding:4px 8px;">${escapeHtml(cliNomeCurto(i))}
           <button type="button" class="btn btn-sm" data-tirar-grupo="${escapeAttr(i)}" style="padding:0 6px;line-height:1.4;" title="Tirar do grupo">✕</button></span>`).join('')
       : '<span class="help-text" style="margin:0;">Nenhuma empresa ligada.</span>';
+    /* na busca, quem já está no grupo aparece marcado (01/12/2026) */
+    const noGrupo = new Set(ids);
+    const sel = document.getElementById('f-grupo-add');
+    if(sel) [...sel.options].forEach(op=>{
+      if(!op.value) return;
+      const base = op.dataset.nome || (op.dataset.nome = op.textContent);
+      op.textContent = noGrupo.has(op.value) ? base + '  ✓ já no grupo' : base;
+    });
     box.querySelectorAll('[data-tirar-grupo]').forEach(b=>b.addEventListener('click', ()=>{
       const alvo = (STATE.clientes||[]).find(x=>x.id === b.dataset.tirarGrupo);
       if(!cliente){ grupoPendenteId = null; pintarGrupo(); return; }
@@ -7201,11 +7398,14 @@ function abrirFormCliente(id, onCriado){
   };
   CAMPOS_DE_CLIENTE['f-grupo-add'] = 'Digite o nome da outra empresa do grupo...';
   try{ ligarSugestaoCliente('f-grupo-add', CAMPOS_DE_CLIENTE['f-grupo-add']); }catch(err){}
+  /* a caixa da busca nasce com flex:2 1 200px (feita pra linha); aqui, dentro do
+     campo, isso virava 200px de altura em branco (01/12/2026) */
+  try{ const w = document.getElementById('f-grupo-add-sug'); if(w && w.parentElement) w.parentElement.style.flex = '0 0 auto'; }catch(err){}
   const selGrupo = document.getElementById('f-grupo-add');
   if(selGrupo) selGrupo.addEventListener('change', ()=>{
     const outro = (STATE.clientes||[]).find(x=>x.id === selGrupo.value);
     if(!outro) return;
-    if(cliente){ cliGrupoLigar(cliente, outro); saveState(); showToast('Ligado ao grupo: ' + cliNomeCurto(outro.id) + '.', 'success'); }
+    if(cliente){ cliGrupoLigar((STATE.clientes||[]).find(x=>x.id === cliente.id) || cliente, outro); saveState(); showToast('Ligado ao grupo: ' + cliNomeCurto(outro.id) + '.', 'success'); }
     else grupoPendenteId = outro.id;
     selGrupo.value = ''; const sug = document.getElementById('f-grupo-add-sug'); if(sug) sug.value = '';
     pintarGrupo();
@@ -7275,10 +7475,17 @@ function abrirFormCliente(id, onCriado){
        verdade; nome igual acontece, documento igual não. */
     const docNovo = (data.documento || '').replace(/\D/g,'');
     if(docNovo){
+      /* 01/12/2026: compara pelo ID — a nuvem troca o objeto do cliente na
+         memória enquanto o cadastro está aberto, e aí o próprio cliente
+         virava "outro com o mesmo CNPJ" */
       const jaTem = (STATE.clientes||[]).find(c =>
-        c !== cliente && (c.documento || '').replace(/\D/g,'') === docNovo);
+        (!cliente || c.id !== cliente.id) && (c.documento || '').replace(/\D/g,'') === docNovo);
       if(jaTem){
-        showToast(`Este ${docNovo.length>11?'CNPJ':'CPF'} já é de "${jaTem.nome}". Dois cadastros com o mesmo documento partem o histórico do cliente em dois.`, 'error');
+        /* "clicando na pendência, já manda pra onde ela está": abre o outro cadastro */
+        confirmAction(`Este ${docNovo.length>11?'CNPJ':'CPF'} já está em outro cadastro`,
+          `"${jaTem.nome}"${jaTem.cidade ? ' — ' + jaTem.cidade : ''} já usa este documento.\n\n`
+          + 'Dois cadastros com o mesmo documento partem o histórico do cliente em dois. Abra o outro cadastro pra conferir: se for a mesma empresa, use aquele (ou apague o repetido); se o número estiver errado num deles, corrija lá.',
+          ()=>{ modal.remove(); abrirFormCliente(jaTem.id); }, 'Abrir o outro cadastro');
         const campo = document.getElementById('f-documento');
         if(campo){ campo.focus(); campo.select(); }
         return;
@@ -7300,8 +7507,10 @@ function abrirFormCliente(id, onCriado){
     function gravarCliente(){
     let clienteFinal;
     if(cliente){
-      Object.assign(cliente, data);
-      clienteFinal = cliente;
+      /* grava no cliente que está no STATE AGORA (a nuvem pode ter trocado o objeto) */
+      const atual = (STATE.clientes||[]).find(x=>x.id === cliente.id) || cliente;
+      Object.assign(atual, data);
+      clienteFinal = atual;
       showToast('Cliente atualizado.', 'success');
     }else{
       data.id = uid('cli');
@@ -16698,6 +16907,98 @@ function orcVerEmail(id){
   };
 }
 
+/* =========================================================
+   01/12/2026: "Ver mais" → 📝 Observações e contatos
+   Pedido dela: ver o e-mail, os contatos (cada número com o nome de quem
+   atende) e as observações do orçamento; poder pôr contato novo e trocar
+   o e-mail — e isso vai junto pro cadastro do cliente.
+   - cliente.contatos = [{nome, fone}]; o 1º continua indo pra
+     cliente.contato / cliente.pessoaContato (o resto do sistema lê esses).
+   - o.anotacoes = anotações internas (NÃO saem no PDF; o.observacoes sai).
+   ========================================================= */
+function orcContatosDoCliente(cli){
+  const lista = Array.isArray(cli && cli.contatos) ? cli.contatos.map(c=>({nome:String(c.nome||''), fone:String(c.fone||'')})) : [];
+  /* o telefone do cadastro (que pode ter sido trocado lá) sempre aparece */
+  const fone = String((cli && cli.contato) || '').trim(), nome = String((cli && cli.pessoaContato) || '').trim();
+  /* o 1º contato É o do cadastro (se ela trocou lá, vale o de lá) */
+  if(fone || nome){ if(lista.length) lista[0] = {nome, fone}; else lista.push({nome, fone}); }
+  return lista;
+}
+function orcAbrirObservacoes(id){
+  const o = (STATE.orcamentos||[]).find(x=>x.id === id);
+  if(!o) return;
+  const cli = (STATE.clientes||[]).find(c=>c.id === o.clienteId);
+  document.getElementById('modal-orc-obs')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'modal-orc-obs';
+  const contatos = orcContatosDoCliente(cli);
+  if(!contatos.length) contatos.push({nome:'', fone:''});
+  const linha = c => `<div class="orc-obs-ct" style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
+      <input type="text" class="orc-obs-nome" placeholder="Responsável (quem atende)" value="${escapeAttr(c.nome)}" style="flex:1 1 50%;min-width:0;">
+      <input type="tel" class="orc-obs-fone" inputmode="tel" placeholder="Telefone / WhatsApp" value="${escapeAttr(c.fone)}" style="flex:1 1 50%;min-width:0;">
+      <button type="button" class="btn btn-sm orc-obs-tirar" title="Tirar este contato" style="padding:2px 8px;">✕</button>
+    </div>`;
+  const prazo = o.prazoEnvio ? `<div style="background:#FBF0DC;color:#8A5A10;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-weight:600;">
+      🔔 Prazo de envio: ${escapeHtml(orcDataHoraCurta(o.prazoEnvio))}${o.enviadoEm ? ` · ✓ enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}` : ' — lembrar de falar com a escola'}</div>` : '';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(560px,96vw);">
+      <h3 style="margin-top:0;">📝 Orçamento nº ${escapeHtml(String(o.numero||''))} — ${escapeHtml(cli ? cli.nome : '(cliente removido)')}</h3>
+      ${prazo}
+      <div class="field"><label>✉️ E-mail</label>
+        <div style="display:flex;gap:6px;"><input type="email" id="orc-obs-email" inputmode="email" value="${escapeAttr(o.emailEnvio || (cli && cli.email) || '')}" placeholder="email@cliente.com" style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-sm" id="orc-obs-copiar" title="Copiar o e-mail">📋</button></div></div>
+      <div class="field"><label>📞 Contatos</label>
+        <div id="orc-obs-lista">${contatos.map(linha).join('')}</div>
+        <button type="button" class="btn btn-sm" id="orc-obs-mais">+ Contato</button></div>
+      ${o.observacoes ? `<div class="field"><label>Observações do orçamento (saem no PDF)</label>
+        <div class="help-text" style="margin:0;white-space:pre-wrap;">${escapeHtml(o.observacoes)}</div></div>` : ''}
+      <div class="field"><label>🗒️ Anotações (só pra gente — não saem no PDF)</label>
+        <textarea id="orc-obs-anot" rows="4" placeholder="Ex.: liguei dia 02, a diretora pediu pra retornar sexta">${escapeHtml(o.anotacoes || '')}</textarea></div>
+      <p class="help-text" style="margin:0 0 6px;">E-mail e contatos também ficam gravados no cadastro do cliente.</p>
+      <div class="modal-actions">
+        <button class="btn" id="orc-obs-fechar">Fechar</button>
+        <button class="btn btn-primary" id="orc-obs-salvar">💾 Salvar</button>
+      </div></div>`;
+  document.body.appendChild(m);
+  const lista = m.querySelector('#orc-obs-lista');
+  lista.addEventListener('click', ev=>{
+    const b = ev.target.closest('.orc-obs-tirar'); if(!b) return;
+    b.closest('.orc-obs-ct').remove();
+    if(!lista.children.length) lista.insertAdjacentHTML('beforeend', linha({nome:'', fone:''}));
+  });
+  m.querySelector('#orc-obs-mais').onclick = ()=>{
+    lista.insertAdjacentHTML('beforeend', linha({nome:'', fone:''}));
+    lista.lastElementChild.querySelector('.orc-obs-nome').focus();
+  };
+  m.querySelector('#orc-obs-copiar').onclick = async ()=>{
+    const v = m.querySelector('#orc-obs-email').value.trim(); if(!v) return;
+    try{ await navigator.clipboard.writeText(v); }catch(e){ const c = m.querySelector('#orc-obs-email'); c.select(); try{ document.execCommand('copy'); }catch(e2){} }
+    showToast('E-mail copiado: ' + v, 'success');
+  };
+  m.querySelector('#orc-obs-fechar').onclick = ()=>m.remove();
+  m.addEventListener('click', ev=>{ if(ev.target === m) m.remove(); });
+  m.querySelector('#orc-obs-salvar').onclick = ()=>{
+    const email = m.querySelector('#orc-obs-email').value.trim();
+    if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ showToast('Esse e-mail parece incompleto.', 'error'); return; }
+    const cts = [...lista.querySelectorAll('.orc-obs-ct')].map(r=>({
+        nome: r.querySelector('.orc-obs-nome').value.trim(), fone: r.querySelector('.orc-obs-fone').value.trim() }))
+      .filter(c=>c.nome || c.fone);
+    /* a nuvem pode ter trocado os objetos com a janela aberta: acha pelo id */
+    const oAtual = (STATE.orcamentos||[]).find(x=>x.id === id) || o;
+    const cAtual = (STATE.clientes||[]).find(c=>c.id === oAtual.clienteId);
+    oAtual.anotacoes = m.querySelector('#orc-obs-anot').value.trim();
+    oAtual.emailEnvio = email;
+    if(cAtual){
+      cAtual.email = email || cAtual.email || '';
+      cAtual.contatos = cts;
+      if(cts[0]){ cAtual.contato = cts[0].fone; cAtual.pessoaContato = cts[0].nome; }
+    }
+    saveState();
+    m.remove();
+    showToast('Salvo no orçamento e no cadastro do cliente.', 'success');
+    if(typeof renderListaOrcamentos === 'function' && document.getElementById('orc-cartoes')) renderListaOrcamentos();
+  };
+}
+
 function orcEscCampo(campo, valor){
   const e = orcEsc();
   e[campo] = ['numero','validadeDias'].includes(campo) ? parseInt(valor, 10) || '' : valor;
@@ -21295,7 +21596,8 @@ function renderListaOrcamentos(){
 
     return `
       <tr style="${corVend ? `box-shadow:inset 4px 0 0 ${corVend};` : ''}">
-        <td>${o.numero!=null ? '#'+escapeHtml(String(o.numero)) : '—'}</td>
+        <td style="white-space:nowrap;">${(o.prazoEnvio && (sit==='aguardando' || sit==='a_enviar'))
+              ? `<span class="orc-sino" role="button" tabindex="0" onclick="orcAbrirObservacoes('${o.id}')" title="Prazo de envio ${escapeAttr(orcDataHoraCurta(o.prazoEnvio))} — lembrar de falar com a escola. Clique pra ver contatos e anotações." style="cursor:pointer;">🔔</span> ` : ''}${o.numero!=null ? '#'+escapeHtml(String(o.numero)) : '—'}${o.anotacoes ? ' <span title="Tem anotação" style="font-size:12px;">🗒️</span>' : ''}</td>
         <td>${fmtDate(o.data)}</td>
         <td class="orc-cli" title="${escapeAttr(cliente?cliente.nome:'')}">${escapeHtml(cliente?cliente.nome:'(cliente removido)')}</td>
         <td>${o.vendedor ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${corVend||'#888'};">${escapeHtml(o.vendedor)}</span>` : '<span style="color:var(--ink-faint);">—</span>'}</td>
@@ -21363,6 +21665,7 @@ function orcAcoesDaLinha(o, sit){
           <button class="btn btn-sm" onclick="gerarPdfOrcamento('${o.id}')">📄 PDF do orçamento</button>
           ${orcBotoesAssinado(o)}
           <button class="btn btn-sm" onclick="verDetalheOrcamento('${o.id}')">📋 Ver os itens</button>
+          ${(sit==='aguardando' || sit==='a_enviar') ? `<button class="btn btn-sm" onclick="orcAbrirObservacoes('${o.id}')">📝 Observações e contatos</button>` : ''}
           ${o.escolar && o.emailEnvio ? `<button class="btn btn-sm" onclick="orcVerEmail('${o.id}')" title="${escapeAttr(o.emailEnvio)}">✉️ E-mail</button>` : ''}
           ${!jaConvertido ? `<button class="btn btn-sm" onclick="editarOrcamento('${o.id}')">✏️ Editar</button>` : ''}
           <button class="btn btn-sm" onclick="duplicarOrcamento('${o.id}')">📄 Duplicar</button>
@@ -21511,15 +21814,22 @@ function orcDesenharAbas(){
     return d.slice(0, 7) === mesAtual;
   };
   const nomeMes = new Date(mesAtual + '-15T12:00:00').toLocaleDateString('pt-BR', { month:'long' });
-  const aguardando = orcDaAba('aguardando').filter(doMes);
-  const aprovados  = orcDaAba('aprovados').filter(doMes);
-  const entrega    = orcDaAba('entrega').filter(doMes);
-  const concluidas = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao && orcSituacao(o)==='concluida').filter(doMes);
+  /* 01/12/2026: "selecionando o Geraldo, os cartões de cima mostram só os
+     dele; em Todos, o contexto todo" + "vendas concluídas do dia" */
+  const doVend = o=>!orcFiltroVendedor || String(o.vendedor||'').trim().toUpperCase() === orcFiltroVendedor;
+  const aguardando = orcDaAba('aguardando').filter(doMes).filter(doVend);
+  const aprovados  = orcDaAba('aprovados').filter(doMes).filter(doVend);
+  const entrega    = orcDaAba('entrega').filter(doMes).filter(doVend);
+  const concluidas = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao && orcSituacao(o)==='concluida').filter(doMes).filter(doVend);
+  const hojeIso = todayISO();
+  const deHoje = concluidas.filter(o=>{ const v = o.vendaGeradaId && (STATE.vendas||[]).find(x=>x.id === o.vendaGeradaId); return String((v && v.data) || o.data || '').slice(0, 10) === hojeIso; });
+  const quem = orcFiltroVendedor ? ' · ' + orcFiltroVendedor : '';
   const dados = [
-    { rotulo:`Aguardando o cliente · ${nomeMes}`, n:aguardando.length, v:fmtMoney(soma(aguardando))+' em jogo', borda:'#C98A2C' },
-    { rotulo:`Aprovados · ${nomeMes}`,            n:aprovados.length,  v:fmtMoney(soma(aprovados))+' pra faturar', borda:'#2E7D5B' },
-    { rotulo:`Em entrega · ${nomeMes}`,           n:entrega.length,    v:fmtMoney(soma(entrega))+' a caminho', borda:'#0081A7' },
-    { rotulo:`Vendas concluídas · ${nomeMes}`,    n:concluidas.length, v:fmtMoney(soma(concluidas))+' no mês', borda:'#1B4B5A' }
+    { rotulo:`Aguardando o cliente · ${nomeMes}${quem}`, n:aguardando.length, v:fmtMoney(soma(aguardando))+' em jogo', borda:'#C98A2C' },
+    { rotulo:`Aprovados · ${nomeMes}${quem}`,            n:aprovados.length,  v:fmtMoney(soma(aprovados))+' pra faturar', borda:'#2E7D5B' },
+    { rotulo:`Em entrega · ${nomeMes}${quem}`,           n:entrega.length,    v:fmtMoney(soma(entrega))+' a caminho', borda:'#0081A7' },
+    { rotulo:`Vendas concluídas · ${nomeMes}${quem}`,    n:concluidas.length, v:fmtMoney(soma(concluidas))+' no mês', borda:'#1B4B5A' },
+    { rotulo:`Vendas de hoje${quem}`,                    n:deHoje.length,     v:fmtMoney(soma(deHoje))+' hoje', borda:'#639922' }
   ];
   cartoes.innerHTML = dados.map(d=>`
     <div class="orc-cartao" style="border-left:4px solid ${d.borda};">
@@ -30281,12 +30591,18 @@ function renderDespesas(){
   const box = document.getElementById('despesas-content');
 
   const kpis = calcularKpisDespesas();
+  /* 01/12/2026: "o em aberto mostra 230 mil, de todos os meses futuros — deveria
+     mostrar só o mês atual; as vencidas que não pagamos continuam em aberto" */
+  const nomeMes = new Date().toLocaleDateString('pt-BR', { month:'long' });
   box.innerHTML = `
     <div class="kpi-row">
-      <div class="kpi-card"><div class="kpi-label">Em Aberto (total)</div><div class="kpi-value negative">${fmtMoney(kpis.totalAberto)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Vence nos próx. 30 dias</div><div class="kpi-value" style="color:var(--warning)">${fmtMoney(kpis.proximos30)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Atrasadas</div><div class="kpi-value negative">${fmtMoney(kpis.atrasado)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Pago este mês</div><div class="kpi-value positive">${fmtMoney(kpis.pagoMes)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">A pagar em ${escapeHtml(nomeMes)}</div><div class="kpi-value negative">${fmtMoney(kpis.aPagarMes)}</div>
+        <div class="help-text" style="margin:2px 0 0;">vence neste mês e ainda não foi pago</div></div>
+      <div class="kpi-card"><div class="kpi-label">Atrasadas</div><div class="kpi-value negative">${fmtMoney(kpis.atrasado)}</div>
+        <div class="help-text" style="margin:2px 0 0;">venceu e não foi paga (de qualquer mês)</div></div>
+      <div class="kpi-card"><div class="kpi-label">Pago em ${escapeHtml(nomeMes)}</div><div class="kpi-value positive">${fmtMoney(kpis.pagoMes)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Total de ${escapeHtml(nomeMes)}</div><div class="kpi-value">${fmtMoney(kpis.totalMes)}</div>
+        <div class="help-text" style="margin:2px 0 0;">pago + a pagar · meses seguintes: ${fmtMoney(kpis.futuro)} em aberto</div></div>
     </div>
 
     <div class="card">
@@ -30681,10 +30997,12 @@ function calcularKpisDespesas(){
   const inicioMes = mesAtual + '-01';
   const fimMes = new Date(new Date().getFullYear(), new Date().getMonth()+1, 0).toISOString().slice(0,10);
 
-  let totalAberto=0, proximos30=0, atrasado=0, pagoMes=0, mesAtualAberto=0;
+  let totalAberto=0, proximos30=0, atrasado=0, pagoMes=0, mesAtualAberto=0, aPagarMes=0, futuro=0;
   linhas.forEach(l=>{
     if(!l.pago){
       totalAberto += l.valor;
+      if(l.vencimento>=inicioMes && l.vencimento<=fimMes) aPagarMes += l.valor;
+      if(l.vencimento>fimMes) futuro += l.valor;
       if(l.vencimento>=hoje && l.vencimento<=em30ISO) proximos30 += l.valor;
       if(l.vencimento<hoje) atrasado += l.valor;
       // relevante para "quanto preciso cobrir agora": vence neste mês (mesmo que já tenha passado
@@ -30694,7 +31012,7 @@ function calcularKpisDespesas(){
       if(l.dataPagamento && l.dataPagamento.slice(0,7)===mesAtual) pagoMes += l.valor;
     }
   });
-  return {totalAberto, proximos30, atrasado, pagoMes, mesAtualAberto};
+  return {totalAberto, proximos30, atrasado, pagoMes, mesAtualAberto, aPagarMes, futuro, totalMes: aPagarMes + pagoMes};
 }
 
 function getPeriodoGraficoDespesas(){
@@ -31719,12 +32037,24 @@ function renderKpisRepasses(){
   const linhasAll = getLinhasRepasse();
   const totalBruto = linhasAll.reduce((s,l)=>s+l.valorBruto,0);
   const totalComDesconto = linhasAll.reduce((s,l)=>s+l.valorComDesconto,0);
-  const totalPendente = linhasAll.reduce((s,l)=>s+Math.max(0,l.saldoPendente),0);
+  /* 01/12/2026: "fala que está pendente 39 mil, só que não está — tenho 2
+     quinzenas em aberto e uma que ainda não venceu". O pendente somava venda
+     por venda; os pagamentos hoje são lançados POR QUINZENA. Agora é a soma
+     dos saldos das quinzenas (a mesma conta da tabela de baixo). */
+  const hojeRp = todayISO();
+  let vencidoRp = 0, aVencerRp = 0;
+  getQuinzenasRepasse().forEach(q=>{
+    const s = Math.max(0, q.saldoPendente);
+    if(s <= 0.005) return;
+    if(q.vencimento < hojeRp) vencidoRp += s; else aVencerRp += s;
+  });
+  const totalPendente = vencidoRp + aVencerRp;
   const totalLucroFinal = linhasAll.reduce((s,l)=>s+l.lucroFinal,0);
   kpiBox.innerHTML = `
     <div class="kpi-card"><div class="kpi-label">Valor Bruto Vendido</div><div class="kpi-value">${fmtMoney(totalBruto)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Valor a Receber (c/ desconto)</div><div class="kpi-value">${fmtMoney(totalComDesconto)}</div></div>
-    <div class="kpi-card"><div class="kpi-label">Ainda Pendente</div><div class="kpi-value negative">${fmtMoney(totalPendente)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Ainda a Receber</div><div class="kpi-value negative">${fmtMoney(totalPendente)}</div>
+      <div class="help-text" style="margin:2px 0 0;">vencido ${fmtMoney(vencidoRp)} · a vencer ${fmtMoney(aVencerRp)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Lucro Final (já c/ desconto)</div><div class="kpi-value ${totalLucroFinal>=0?'positive':'negative'}">${fmtMoney(totalLucroFinal)}</div></div>
   `;
 }
@@ -69386,7 +69716,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '01/12/2026 17:03';
+const SISTEMA_VERSAO = '01/12/2026 17:48';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
