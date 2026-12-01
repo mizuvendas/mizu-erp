@@ -5176,7 +5176,7 @@ function vvRegistros(ignorados){
   const vendaDoOrc = new Set();
   const orcIds = new Set((STATE.orcamentos || []).map(o=>o.id));
   (STATE.orcamentos || []).forEach(o=>{
-    if(o.origemLicitacao) return;
+    /* licitação também entra (01/12/2026: "a licitação e todos fica 2%") */
     const sit = orcSituacao(o);
     if(sit === 'rascunho' || sit === 'cancelada') return;
     if(o.vendaGeradaId) vendaDoOrc.add(o.vendaGeradaId);
@@ -5209,8 +5209,12 @@ function vvRegistros(ignorados){
     if(v.orcamentoId && orcIds.has(v.orcamentoId)) return;
     if(v.naoContarRelatorio){ if(ignorados) ignorados.push({ tipo:'venda', id:v.id, numero:null, clienteId:v.clienteId, vendedor:vvNome(v.vendedor), data:String(v.data||'').slice(0,10) }); return; }
     let c; try{ c = calcularVenda(v); }catch(e){ c = { bruto: 0, comissao: 0 }; }
+    const comV = (c.bruto || 0) * vvPctComissao(v) / 100;
+    const ajudaV = (v.vendedorAjuda && vvNome(v.vendedorAjuda) !== vvNome(v.vendedor)) ? vvNome(v.vendedorAjuda) : '';
     regs.push({ vendedor: vvNome(v.vendedor), sit: 'concluida', data: String(v.data || '').slice(0,10), valor: c.bruto || 0,
-      comissao: (c.bruto || 0) * vvPctComissao(v) / 100, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
+      comissao: ajudaV ? comV / 2 : comV, comissaoCheia: comV, ajuda: ajudaV, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
+    if(ajudaV) regs.push({ vendedor: ajudaV, sit: 'ajuda', data: String(v.data || '').slice(0,10), valor: 0, comissao: comV / 2, comissaoCheia: comV,
+      ajudou: vvNome(v.vendedor), sitOrc: 'concluida', valorOrc: c.bruto || 0, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
   });
   /* "deixar só Geraldo, Gilberto e Neto" — nomes fora da lista de vendedores não entram */
   const valem = new Set(getVendedoresUnicos().map(n=>vvNome(n)));
@@ -5224,6 +5228,75 @@ function vvNaoContar(tipo, id, nao){
   showToast(nao ? 'Tirado do relatório (dá pra voltar lá embaixo).' : 'Voltou a contar no relatório.', 'success');
   renderVendasVendedor();
 }
+/* 01/12/2026: CADASTRO DE VENDEDORES (só a dona) — nome e cor num lugar só.
+   Nomes em STATE.config.vendedores (a lista que os selects já usam), cores
+   em STATE.config.coresVendedores. Comissão é 2% pra todos (config.comissaoPct). */
+function vendCadLista(){
+  if(!Array.isArray(STATE.config.vendedores) || !STATE.config.vendedores.length) STATE.config.vendedores = getVendedoresUnicos().slice();
+  return STATE.config.vendedores;
+}
+function vendCadHtml(){
+  if(!sugSouDono()) return '';
+  const nomes = getVendedoresUnicos();
+  return `<div class="card"><h3>⚙️ Vendedores <span class="hint">só você vê · nome e cor (a mesma cor no orçamento e aqui) · comissão ${fmtNum(Number(STATE.config.comissaoPct)||0)}% pra todos</span></h3>
+    <div style="display:flex;flex-direction:column;gap:6px;max-width:460px;">
+      ${nomes.map(n=>`<div style="display:flex;gap:8px;align-items:center;">
+        <input type="color" value="${escapeAttr(orcCorVendedor(n) || '#888888')}" onchange="vendCadCor('${escapeAttr(n)}', this.value)" title="Escolher a cor" style="width:42px;height:30px;padding:0;border:none;background:none;cursor:pointer;">
+        <span style="flex:1;display:inline-block;padding:3px 11px;border-radius:999px;font-weight:700;color:#fff;background:${orcCorVendedor(n)||'#888'};">${escapeHtml(n)}</span>
+        <button class="btn btn-sm" onclick="vendCadTirar('${escapeAttr(n)}')" title="Tirar da lista (os orçamentos antigos dele continuam)">🗑️</button></div>`).join('')}
+      <div style="display:flex;gap:8px;margin-top:4px;"><input type="text" id="vend-cad-novo" placeholder="Nome do vendedor novo" style="flex:1;min-width:0;text-transform:uppercase;">
+        <button class="btn btn-sm btn-primary" onclick="vendCadAdicionar(document.getElementById('vend-cad-novo').value)">+ Adicionar</button></div>
+    </div></div>`;
+}
+function vendCadAdicionar(nome){
+  if(!sugSouDono()) return;
+  const n = String(nome || '').trim().toUpperCase();
+  if(!n){ showToast('Escreva o nome do vendedor.', 'error'); return; }
+  const lista = vendCadLista();
+  if(lista.some(x=>String(x).toUpperCase() === n)){ showToast('Esse vendedor já está na lista.', 'error'); return; }
+  lista.push(n); saveState(); showToast(n + ' entrou na lista de vendedores.', 'success'); renderVendasVendedor();
+}
+function vendCadTirar(nome){
+  if(!sugSouDono()) return;
+  const lista = vendCadLista();
+  if(lista.length <= 1){ showToast('Precisa ficar pelo menos um vendedor.', 'error'); return; }
+  confirmAction('Tirar vendedor', `Tirar ${nome} da lista? Os orçamentos e vendas antigos dele continuam guardados, mas ele não aparece mais pra escolher nem no relatório.`, ()=>{
+    STATE.config.vendedores = vendCadLista().filter(x=>String(x).toUpperCase() !== String(nome).toUpperCase());
+    saveState(); showToast(nome + ' saiu da lista.', 'success'); renderVendasVendedor();
+  }, 'Tirar');
+}
+function vendCadCor(nome, cor){
+  if(!sugSouDono()) return;
+  vendCadLista();
+  STATE.config.coresVendedores = Object.assign({}, STATE.config.coresVendedores || {}, { [String(nome).toUpperCase()]: cor });
+  saveState(); renderVendasVendedor();
+}
+
+/* 01/12/2026: "no fechamento do mês eu decido se teve ajuda — só eu" */
+function vvEscolherAjuda(tipo, id){
+  if(!sugSouDono()) return;
+  const lista = tipo === 'venda' ? STATE.vendas : STATE.orcamentos;
+  const r = (lista || []).find(x=>x.id === id); if(!r) return;
+  document.getElementById('modal-vv-ajuda')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'modal-vv-ajuda';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(420px,94vw);">
+      <h3 style="margin-top:0;">🤝 ${r.numero != null ? 'Orçamento nº ' + escapeHtml(String(r.numero)) : 'Venda'} — ${escapeHtml(r.vendedor || '')}</h3>
+      <div class="field"><label>Teve ajuda de</label><select id="vv-ajuda-sel">${opcoesAjudaHtml(r.vendedorAjuda, r.vendedor)}</select>
+        <div class="help-text">Com ajuda, a comissão é dividida meio a meio (2% → 1% pra cada). Só você vê isso.</div></div>
+      <div class="modal-actions"><button class="btn" id="vv-ajuda-fechar">Cancelar</button><button class="btn btn-primary" id="vv-ajuda-ok">Salvar</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#vv-ajuda-fechar').onclick = ()=>m.remove();
+  m.addEventListener('click', ev=>{ if(ev.target === m) m.remove(); });
+  m.querySelector('#vv-ajuda-ok').onclick = ()=>{
+    const v = m.querySelector('#vv-ajuda-sel').value.trim();
+    const atual = (lista || []).find(x=>x.id === id) || r;   /* a nuvem pode ter trocado o objeto */
+    if(v && v.toUpperCase() !== String(atual.vendedor || '').toUpperCase()) atual.vendedorAjuda = v; else delete atual.vendedorAjuda;
+    saveState(); m.remove();
+    showToast(atual.vendedorAjuda ? `Ajuda de ${atual.vendedorAjuda} marcada — comissão dividida.` : 'Sem ajuda — comissão inteira.', 'success');
+    renderVendasVendedor();
+  };
+}
 function vvVerItens(tipo, id){
   if(tipo === 'venda'){ if(typeof abrirDetalheVendaCliente === 'function') abrirDetalheVendaCliente(id); }
   else verDetalheOrcamento(id);
@@ -5234,8 +5307,8 @@ function vvListaDetalhe(regs){
   if(VV_FILTRO.soConcluidas) l = l.filter(r=>r.sit === 'concluida' || (r.sit === 'ajuda' && r.sitOrc === 'concluida'));
   return l.sort((a,b)=>b.data.localeCompare(a.data));
 }
+/* "tudo eles recebem 2%" — escolar e licitação também (o % de dentro deles é só a conta do preço) */
 function vvPctComissao(o){
-  if(o && o.escolar && o.escolar.comissaoPct != null) return Number(o.escolar.comissaoPct) || 0;
   return Number((STATE.config || {}).comissaoPct) || 0;
 }
 function vvResumo(regs){
@@ -5310,10 +5383,10 @@ function renderVendasVendedor(){
           return `<tr><td><span style="display:inline-block;padding:3px 11px;border-radius:999px;font-size:12.5px;font-weight:700;color:#fff;background:${orcCorVendedor(p.vendedor)||'#888'};">${escapeHtml(p.vendedor)}</span></td>${cel('aguardando')}${cel('aprovado')}${cel('entrega')}${cel('recusado')}${cel('concluida')}
             <td class="num">${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
             <td class="num">${p.n.concluida ? fmtMoney((p.v.concluida||0)/p.n.concluida) : '—'}</td>
-            <td class="num"><b>${fmtMoney(p.comissao)}</b>${(p.ajudas || p.divididas) ? `<div class="help-text" style="margin:0;">🤝 ${[p.divididas ? p.divididas + ' dividida' + (p.divididas > 1 ? 's' : '') : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</div>` : ''}</td></tr>`;
+            <td class="num"><b>${fmtMoney(p.comissao)}</b>${(p.ajudas || p.divididas) && sugSouDono() ? `<div class="help-text" style="margin:0;">🤝 ${[p.divididas ? p.divididas + ' dividida' + (p.divididas > 1 ? 's' : '') : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</div>` : ''}</td></tr>`;
         }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--ink-faint);padding:16px;">Nada neste período.</td></tr>'}</tbody>
       </table></div>
-      <p class="help-text" style="margin:8px 0 0;">🤝 Orçamento com ajuda: a comissão é dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</p>
+      ${sugSouDono() ? `<p class="help-text" style="margin:8px 0 0;">🤝 Orçamento com ajuda: a comissão é dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento. Só você vê o 🤝 — marque ou tire no botão 🤝 da lista de baixo.</p>` : ''}
     </div>
     ${(VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<div class="card"><h3>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')} <span class="hint">${escapeHtml(per.rot)} · clique no cliente pra ver o que foi vendido · 🚫 tira do relatório (lançado errado / repetido)</span></h3>
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th>${VV_FILTRO.vendedor ? '' : '<th>Vendedor</th>'}<th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th><th></th></tr></thead><tbody>
@@ -5321,7 +5394,7 @@ function renderVendasVendedor(){
         const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
         const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
         const rotSit = s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit;
-        const nota = r.sit === 'ajuda' ? `<div class="help-text" style="margin:0;">🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</div>`
+        const nota = !sugSouDono() ? '' : r.sit === 'ajuda' ? `<div class="help-text" style="margin:0;">🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</div>`
                    : (r.ajuda ? `<div class="help-text" style="margin:0;">🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</div>` : '');
         return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : (r.tipo === 'venda' ? 'venda' : '—')}</td>
           <td><a href="#" onclick="vvVerItens('${r.tipo}','${r.id}');return false;" title="Ver o que foi vendido">${escapeHtml(cli ? cli.nome : '—')}</a>${nota}</td>
@@ -5329,12 +5402,14 @@ function renderVendasVendedor(){
           <td><span style="color:${s ? s[2] : 'inherit'};font-weight:600;">${escapeHtml(rotSit)}</span></td>
           <td class="num">${r.sit === 'ajuda' ? `<span style="color:var(--ink-faint);">${fmtMoney(r.valorOrc)}</span>` : fmtMoney(r.valor)}</td><td class="num">${r.comissao ? fmtMoney(r.comissao) + (r.comissaoCheia && r.comissaoCheia !== r.comissao ? `<div class="help-text" style="margin:0;">de ${fmtMoney(r.comissaoCheia)}</div>` : '') : '—'}</td>
           <td style="white-space:nowrap;"><button class="btn btn-sm" style="padding:1px 7px;" onclick="vvVerItens('${r.tipo}','${r.id}')" title="Ver o que foi vendido">📋</button>
-            ${r.sit === 'ajuda' ? '' : `<button class="btn btn-sm" style="padding:1px 7px;" onclick="vvNaoContar('${r.tipo}','${r.id}',true)" title="Não contar no relatório (lançado errado / repetido)">🚫</button>`}</td></tr>`;
+            ${r.sit === 'ajuda' || !sugSouDono() ? '' : `<button class="btn btn-sm" style="padding:1px 7px;${r.ajuda ? 'background:#EFE7FB;' : ''}" onclick="vvEscolherAjuda('${r.tipo}','${r.id}')" title="${r.ajuda ? 'Teve ajuda de ' + escapeAttr(r.ajuda) + ' — clique pra mudar' : 'Marcar que teve ajuda de outro vendedor (comissão meio a meio)'}">🤝</button>
+              <button class="btn btn-sm" style="padding:1px 7px;" onclick="vvNaoContar('${r.tipo}','${r.id}',true)" title="Não contar no relatório (lançado errado / repetido)">🚫</button>`}</td></tr>`;
       }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
       ${(()=>{ const vl = vvListaDetalhe(regs).filter(r=>r.sit !== 'ajuda'); const tv = vl.reduce((s,r)=>s + r.valor, 0), tc = vvListaDetalhe(regs).reduce((s,r)=>s + r.comissao, 0);
         return vl.length ? `<tr style="font-weight:700;"><td colspan="${VV_FILTRO.vendedor ? 4 : 5}">Total (${vl.length})</td><td class="num">${fmtMoney(tv)}</td><td class="num">${fmtMoney(tc)}</td><td></td></tr>` : ''; })()}
       </tbody></table></div></div>` : ''}
-    ${ignorados.length ? `<div class="card"><h3>🚫 Fora do relatório <span class="hint">marcados como errado / repetido — não entram em nenhuma conta</span></h3>
+    ${vendCadHtml()}
+    ${ignorados.length && sugSouDono() ? `<div class="card"><h3>🚫 Fora do relatório <span class="hint">marcados como errado / repetido — não entram em nenhuma conta</span></h3>
       ${ignorados.map(g=>{ const cli = (STATE.clientes||[]).find(c=>c.id === g.clienteId);
         return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0;"><span>${g.numero != null ? '#' + escapeHtml(String(g.numero)) : 'venda'} · ${fmtDate(g.data)} · ${escapeHtml(cli ? cli.nome : '—')} · ${escapeHtml(g.vendedor)}</span>
           <button class="btn btn-sm" onclick="vvVerItens('${g.tipo}','${g.id}')">📋</button>
@@ -5375,14 +5450,14 @@ function vvPdf(res, regs, per, tot, conv){
     const dec = (p.n.concluida||0) + (p.n.recusado||0);
     return `<tr><td><b>${escapeHtml(p.vendedor)}</b></td><td>${m(p.v.aguardando)}</td><td>${m(p.v.aprovado)}</td><td>${m(p.v.entrega)}</td><td>${m(p.v.recusado)}</td>
       <td>${m(p.v.concluida)} <small>(${p.n.concluida||0})</small></td><td>${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
-      <td><b>${m(p.comissao)}</b>${(p.ajudas||p.divididas) ? `<br><small>🤝 ${[p.divididas ? p.divididas + ' dividida(s)' : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</small>` : ''}</td></tr>`;
+      <td><b>${m(p.comissao)}</b>${(p.ajudas||p.divididas) && sugSouDono() ? `<br><small>🤝 ${[p.divididas ? p.divididas + ' dividida(s)' : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</small>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="8">Nada neste período.</td></tr>';
   const detalhe = (VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<h2>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')}</h2>
     <table><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Situação</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
     ${vvListaDetalhe(regs).map(r=>{
       const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
       const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
-      const nota = r.sit === 'ajuda' ? `<br><small>🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</small>` : (r.ajuda ? `<br><small>🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</small>` : '');
+      const nota = !sugSouDono() ? '' : r.sit === 'ajuda' ? `<br><small>🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</small>` : (r.ajuda ? `<br><small>🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</small>` : '');
       return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : 'venda'}</td><td>${escapeHtml(cli ? cli.nome : '—')}${VV_FILTRO.vendedor ? '' : ` <small>(${escapeHtml(r.vendedor)})</small>`}${nota}</td>
         <td>${escapeHtml(s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit)}</td><td>${m(r.sit === 'ajuda' ? r.valorOrc : r.valor)}</td><td>${r.comissao ? m(r.comissao) : '—'}</td></tr>`;
     }).join('')}
@@ -5403,7 +5478,7 @@ function vvPdf(res, regs, per, tot, conv){
       <div class="k">Conversão<b>${conv == null ? '—' : conv + '%'}</b></div></div>
     <table><thead><tr><th>Vendedor</th><th>Aguardando</th><th>Aprovados</th><th>Em entrega</th><th>Recusados</th><th>Vendas concluídas</th><th>Conversão</th><th>Comissão</th></tr></thead>
     <tbody>${linhas}</tbody></table>
-    <p><small>🤝 Orçamento com ajuda: comissão dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</small></p>
+    ${sugSouDono() ? '<p><small>🤝 Orçamento com ajuda: comissão dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</small></p>' : ''}
     ${detalhe}
     <scr` + `ipt>window.onload = () => window.print();</scr` + `ipt></body></html>`);
   j.document.close();
@@ -6540,18 +6615,12 @@ function vendaAcrescimo(venda){
 }
 
 /* 01/12/2026: "todas as vendas feitas em nome de um vendedor é 2% — atualiza
-   tudo pra com comissão". Vendedor preenchido = comissão, mesmo com a caixinha
-   desmarcada. Fora disso: escolar (tem o % dele) e licitação (conta própria). */
+   tudo pra com comissão" + "a licitação e todos realmente fica 2%, tudo eles
+   recebem 2%". Vendedor preenchido = comissão, mesmo com a caixinha desmarcada. */
 function vendaTemComissao(venda){
   if(!venda) return false;
   if(venda.temComissao) return true;
-  if(!String(venda.vendedor || '').trim()) return false;
-  if(venda.escolar || venda.origemLicitacao) return false;
-  if(venda.orcamentoId){
-    const o = (STATE.orcamentos || []).find(x=>x.id === venda.orcamentoId);
-    if(o && (o.escolar || o.origemLicitacao)) return false;
-  }
-  return true;
+  return !!String(venda.vendedor || '').trim();
 }
 function calcularVenda(venda){
   // temComissao: a caixinha OU vendedor preenchido (regra de 01/12/2026)
@@ -16951,8 +17020,8 @@ function orcEscHtml(){
         ${campo('Data <span class="req">*</span>', `<input type="date" id="esc-data" value="${att(e.data)}" onchange="orcEscCampo('data',this.value)">`)}
         ${campo('Validade (dias)', `<input type="number" id="esc-validade" min="1" step="1" value="${att(e.validadeDias)}" onchange="orcEscCampo('validadeDias',this.value)">`)}
         ${campo('Vendedor / Comissionado <span class="req">*</span>', `<select id="esc-vendedor" onchange="orcEscCampo('vendedor',this.value)">${opcoesVendedorHtml(e.vendedor)}</select>`)}
-        ${campo('🤝 Teve ajuda de', `<select id="esc-vendedor-ajuda" onchange="orcEscCampo('vendedorAjuda',this.value)">${opcoesAjudaHtml(e.vendedorAjuda, e.vendedor)}</select>
-            <div class="help-text">Com ajuda, a comissão é dividida meio a meio.</div>`)}
+        ${sugSouDono() ? campo('🤝 Teve ajuda de', `<select id="esc-vendedor-ajuda" onchange="orcEscCampo('vendedorAjuda',this.value)">${opcoesAjudaHtml(e.vendedorAjuda, e.vendedor)}</select>
+            <div class="help-text">Com ajuda, a comissão é dividida meio a meio. Só você vê este campo.</div>`) : ''}
         ${campo('Responsável', `<input type="text" id="esc-responsavel" value="${att(e.responsavel)}" onchange="orcEscCampo('responsavel',this.value)">`)}
         ${campo('Cargo', `<input type="text" id="esc-cargo" value="${att(e.cargo)}" onchange="orcEscCampo('cargo',this.value)">`)}
         ${campo('Nº de pesquisa', `<input type="text" id="esc-pesquisa" value="${att(e.numeroPesquisa)}" onchange="orcEscCampo('numeroPesquisa',this.value)">`)}
@@ -19045,7 +19114,10 @@ function renderOrcamentos(){
           <select id="orc-vendedor" onchange="orcVendedorMudou()">${opcoesVendedorHtml('')}</select>
           <div class="help-text">Obrigatório. Escolhendo, a comissão de ${STATE.config.comissaoPct}% entra sozinha.</div>
         </div>
-        <div class="field">
+        <!-- "os outros não podem ver a opção de que teve ajuda" (01/12/2026): pra
+             quem não é a dona o campo fica escondido, mas continua no formulário
+             pra não apagar a ajuda quando um vendedor edita o orçamento -->
+        <div class="field" style="${sugSouDono() ? '' : 'display:none;'}">
           <label>🤝 Teve ajuda de</label>
           <select id="orc-vendedor-ajuda">${opcoesAjudaHtml('', '')}</select>
           <div class="help-text">Com ajuda, a comissão é dividida meio a meio (ex.: 2% → 1% pra cada).</div>
@@ -21353,6 +21425,9 @@ const ORC_CORES_RESERVA = ['#8E44AD', '#C0392B', '#16A085', '#7F8C8D', '#B7950B'
 function orcCorVendedor(nome){
   const n = String(nome||'').trim().toUpperCase();
   if(!n) return '';
+  /* 01/12/2026: a cor escolhida no cadastro de vendedores vale primeiro */
+  const cad = (STATE.config && STATE.config.coresVendedores) || {};
+  if(cad[n]) return cad[n];
   if(ORC_CORES_VENDEDOR[n]) return ORC_CORES_VENDEDOR[n];
   let h = 0; for(const ch of n) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return ORC_CORES_RESERVA[h % ORC_CORES_RESERVA.length];
@@ -21881,7 +21956,7 @@ function renderListaOrcamentos(){
               ? `<span class="orc-sino" role="button" tabindex="0" onclick="orcAbrirObservacoes('${o.id}')" title="Enviado há ${orcDiasSemRetorno(o)} dias sem resposta — retornar o contato. Clique pra ver contatos e anotações." style="cursor:pointer;">🔔</span> ` : ''}${o.numero!=null ? '#'+escapeHtml(String(o.numero)) : '—'}${o.anotacoes ? ' <span title="Tem anotação" style="font-size:12px;">🗒️</span>' : ''}</td>
         <td>${fmtDate(o.data)}</td>
         <td class="orc-cli" title="${escapeAttr(cliente?cliente.nome:'')}">${escapeHtml(cliente?cliente.nome:'(cliente removido)')}</td>
-        <td>${o.vendedor ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${corVend||'#888'};">${escapeHtml(o.vendedor)}</span>` : '<span style="color:var(--ink-faint);">—</span>'}${o.vendedorAjuda ? `<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;" title="Comissão dividida meio a meio">🤝 ${escapeHtml(o.vendedorAjuda)}</div>` : ''}</td>
+        <td>${o.vendedor ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${corVend||'#888'};">${escapeHtml(o.vendedor)}</span>` : '<span style="color:var(--ink-faint);">—</span>'}${o.vendedorAjuda && sugSouDono() ? `<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;" title="Comissão dividida meio a meio">🤝 ${escapeHtml(o.vendedorAjuda)}</div>` : ''}</td>
         <td class="num">${fmtMoney(c.bruto)}</td>
         <td class="centro">${celulaStatus}</td>
         ${mostraQuandoSai ? `<td>
@@ -22139,7 +22214,7 @@ function orcCartaoAbrir(i){
     const v = calcularVenda(o).bruto; total += v;
     return `<tr><td>#${escapeHtml(String(o.numero||''))}</td><td>${fmtDate(dataDe(o).slice(0,10))}</td>
       <td>${escapeHtml(cli ? cli.nome : '(cliente removido)')}</td>
-      <td>${o.vendedor ? `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:${orcCorVendedor(o.vendedor)||'#888'};">${escapeHtml(o.vendedor)}</span>` : '—'}${o.vendedorAjuda ? ` <small>🤝 ${escapeHtml(o.vendedorAjuda)}</small>` : ''}</td>
+      <td>${o.vendedor ? `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:${orcCorVendedor(o.vendedor)||'#888'};">${escapeHtml(o.vendedor)}</span>` : '—'}${o.vendedorAjuda && sugSouDono() ? ` <small>🤝 ${escapeHtml(o.vendedorAjuda)}</small>` : ''}</td>
       <td class="num">${fmtMoney(v)}</td>
       <td><button class="btn btn-sm" onclick="document.getElementById('modal-orc-cartao').remove(); verDetalheOrcamento('${o.id}')">📋 Itens</button></td></tr>`;
   }).join('');
@@ -41024,6 +41099,92 @@ function licAbrirCamposCartao(){
   };
 }
 
+/* =========================================================
+   01/12/2026: POR ITEM OU GLOBAL — pré-análise na 1ª busca
+   "mostrar se a dispensa é por item ou se é global, com uma cor diferente;
+   faça essa pré-análise com a primeira busca. Depois, quando a gente tiver
+   interesse e adicionar os arquivos, leia de novo e veja se não diverge."
+   O PNCP não tem um campo "por item / global": a pré-análise lê o texto que
+   veio (objeto, informação complementar, itens). A leitura do edital
+   (l.criterio) confirma ou corrige — e a diferença vira aviso.
+   ========================================================= */
+function licPreCriterio(o){
+  if(!o) return { tipo:'', trecho:'' };
+  const texto = [o.objeto, o.complemento, o.modoDisputa, ...(o.itensPncp || []).map(i=>i.descricao)].filter(Boolean).join(' \n ');
+  const t = texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const achou = re=>{ const m = t.match(re); return m ? m[0] : ''; };
+  /* "valor global" sozinho é só o total estimado — não conta como critério */
+  const g = achou(/(menor\s+)?preco\s+global|julgamento\s+global|criterio.{0,25}global|global\s+por\s+lote/);
+  const lote = achou(/por\s+lote|por\s+grupo|lote\s+unico|\blotes?\s+\d/);
+  const item = achou(/(menor\s+preco\s+)?(unitario\s+)?por\s+item|julgamento\s+por\s+item|criterio.{0,20}item/);
+  if(item && (g || lote)) return { tipo:'duvida', trecho: item + ' / ' + (g || lote) };
+  if(item) return { tipo:'item', trecho:item };
+  if(lote) return { tipo:'lote', trecho:lote };
+  if(g) return { tipo:'global', trecho:g };
+  return { tipo:'', trecho:'' };
+}
+const LIC_CRITERIO_ROT = {
+  item:   { t:'🧩 Por item',  cor:'background:#E3F4EA;color:#1E6B45;border:1px solid #9BD3B4;' },
+  global: { t:'📦 Global',    cor:'background:#EFE7FB;color:#5B3A99;border:1px solid #C9B6EE;' },
+  lote:   { t:'📦 Por lote',  cor:'background:#EFE7FB;color:#5B3A99;border:1px solid #C9B6EE;' },
+  duvida: { t:'⚠️ Item ou global? o texto fala dos dois', cor:'background:#FBF0DC;color:#8A5A10;border:1px solid #E9C98B;' },
+  '':     { t:'❔ Item ou global: confirmar no edital', cor:'background:#F1F1F1;color:#666;border:1px solid #ddd;' }
+};
+function licCriterioSelo(tipo, fonte){
+  const r = LIC_CRITERIO_ROT[tipo] || LIC_CRITERIO_ROT[''];
+  return `<span class="lic-criterio" title="${escapeAttr(fonte || '')}" style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;${r.cor}">${escapeHtml(r.t)}</span>`;
+}
+/* o que vale agora: o edital lido (l.criterio) manda; senão, a pré-análise */
+function licCriterioAtual(o){
+  if(o && (o.criterio === 'item' || o.criterio === 'global'))
+    return { tipo:o.criterio, fonte:'lido no edital' };
+  const p = licPreCriterio(o);
+  return { tipo:p.tipo, fonte: p.tipo ? `pré-análise do texto do PNCP: "${p.trecho}" — confirmar ao ler o edital` : 'o PNCP não diz — aparece quando o edital for lido' };
+}
+/* PNCP × edital: o que a leitura do edital achou diferente do que veio do PNCP */
+function licConferirComPncp(l, d, leitura){
+  const norm = v=>String(v == null ? '' : v).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const difere = (a, b)=>{ const x = norm(a), y = norm(b); return x && y && x !== y && !x.includes(y) && !y.includes(x); };
+  const div = [];
+  const pre = licPreCriterio(l);
+  if(pre.tipo && pre.tipo !== 'duvida' && (l.criterio === 'item' || l.criterio === 'global')){
+    const preG = pre.tipo === 'item' ? 'item' : 'global';
+    if(preG !== l.criterio) div.push({ campo:'Por item ou global', pncp: LIC_CRITERIO_ROT[pre.tipo].t, edital: LIC_CRITERIO_ROT[l.criterio].t });
+  }
+  if(difere(l.orgao, d.orgao)) div.push({ campo:'Órgão', pncp:l.orgao, edital:d.orgao });
+  if(difere(l.municipioNome, d.cidade)) div.push({ campo:'Cidade', pncp:l.municipioNome, edital:d.cidade });
+  if(difere(l.modalidadeNome, d.modalidade)) div.push({ campo:'Modalidade', pncp:l.modalidadeNome, edital:d.modalidade });
+  const nP = licSoDigitos(l.numero), nE = licSoDigitos(d.numero);
+  if(nP.length >= 2 && nE.length >= 2 && nP !== nE && !nP.includes(nE) && !nE.includes(nP)) div.push({ campo:'Número', pncp:l.numero, edital:d.numero });
+  /* e-mail × portal, com × sem disputa: o que a pré-análise disse contra o que o edital diz */
+  const lido = leitura || {};
+  const meio = [lido.meioEnvio, lido.comoEnviarProposta].filter(Boolean).join(' ');
+  const editalEmail = !!lido.emailProposta || /e-?mail/i.test(meio);
+  const editalPortal = !editalEmail && (!!lido.portal || /portal|plataforma|sistema eletr/i.test(meio));
+  const preEnv = licComoEnviar(Object.assign({}, l, { leitura:{} }));
+  if(preEnv.email === true && editalPortal) div.push({ campo:'Como enviar', pncp:preEnv.curto, edital:'Pelo portal ' + (lido.portal || '') });
+  if(preEnv.email === false && editalEmail) div.push({ campo:'Como enviar', pncp:preEnv.curto, edital:'Por e-mail' + (lido.emailProposta ? ' — ' + lido.emailProposta : '') });
+  const preDis = licComoDisputa(l);
+  const editalLance = /lance|disputa/i.test(meio) && !/sem\s+(disputa|lances?)/i.test(meio);
+  if(preDis.classe === 'proposta' && editalLance) div.push({ campo:'Disputa', pncp:preDis.curto, edital:'Com disputa (lance)' });
+  l.criterioPre = pre.tipo || '';
+  l.conferenciaPncp = { em: new Date().toISOString(), divergencias: div };
+}
+function licConferenciaHtml(l){
+  const atual = licCriterioAtual(l);
+  const c = l.conferenciaPncp;
+  if(!c) return `<div style="margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${licCriterioSelo(atual.tipo, atual.fonte)}
+      <span class="help-text" style="margin:0;">pré-análise — quando os arquivos forem lidos, confiro de novo com o edital</span></div>`;
+  if(!c.divergencias.length) return `<div style="margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${licCriterioSelo(atual.tipo, atual.fonte)}
+      <span style="color:var(--positive);font-size:12.5px;font-weight:600;">✓ Conferido com o edital: bate com o que veio do PNCP</span></div>`;
+  return `<div class="lic-doc aviso" style="display:block;margin-bottom:10px;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${licCriterioSelo(atual.tipo, atual.fonte)}
+        <b>⚠️ O edital diverge do PNCP em ${c.divergencias.length} ponto${c.divergencias.length === 1 ? '' : 's'}</b></div>
+      ${c.divergencias.map(x=>`<div style="margin-top:6px;font-size:12.5px;"><b>${escapeHtml(x.campo)}</b>: PNCP dizia <i>${escapeHtml(String(x.pncp))}</i> · o edital diz <b>${escapeHtml(String(x.edital))}</b></div>`).join('')}
+      <small style="display:block;margin-top:6px;">Vale o que está no edital — o sistema já usou o do edital onde muda a proposta (por item / global).</small>
+    </div>`;
+}
+
 /* ---------------------------------------------------------
    O cartão
    --------------------------------------------------------- */
@@ -41078,6 +41239,7 @@ function licCartaoOportunidade(o){
           ${ver.plataforma && (o.plataforma || o.linkSistemaOrigem)
             ? `<span class="portal">${escapeHtml(licNomeDoPortal(o))}</span>` : ''}
           ${ver.numero && o.numero ? `<span class="num">${escapeHtml(o.modalidadeNome||'')} nº ${escapeHtml(o.numero)}</span>` : ''}
+          ${(()=>{ const c = licCriterioAtual(o); return licCriterioSelo(c.tipo, c.fonte); })()}
           ${ver.controle && o.numeroControlePNCP ? `<span class="ctrl">${escapeHtml(o.numeroControlePNCP)}</span>` : ''}
         </div>
         <h4>${escapeHtml(o.objeto||'(sem descrição)')}</h4>
@@ -41195,14 +41357,31 @@ function licComoEnviar(o){
     return base.length > 22 ? base.slice(0,21)+'…' : base;
   };
 
+  /* 01/12/2026: o edital lido manda (leitura.comoEnviarProposta / emailProposta) */
+  const lido = (o.leitura || {});
+  if(lido.emailProposta && !nomeado){
+    return { classe:'email', curto:'Enviar por e-mail', texto:`O edital diz: proposta por e-mail — ${lido.emailProposta}`, email:true };
+  }
+  const modalidade = String(o.modalidadeNome||'').toLowerCase();
+  const ehDispensa = /dispensa|inexigibilidade/.test(modalidade);
+  /* pré-análise: o texto do PNCP fala em e-mail (ou traz um endereço) —
+     um endereço escrito no texto vale mais que o palpite pelo portal */
+  const textoPncp = [o.objeto, o.complemento].filter(Boolean).join(' ');
+  const emailNoTexto = (textoPncp.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [])[0] || '';
+  if(ehDispensa && emailNoTexto){
+    return { classe:'email', curto:'Enviar por e-mail', texto:`O PNCP traz o e-mail ${emailNoTexto} — confirme no edital`, email:true };
+  }
   if(nomeado){
     const nome = licNomeDoPortal(o);
     return { classe:'portal', curto: nomeCurto(nome),
       texto:`Vai pelo ${nome} — precisa de cadastro lá, e-mail não resolve`,
       email:false, portal:nome };
   }
-  const modalidade = String(o.modalidadeNome||'').toLowerCase();
-  const ehDispensa = /dispensa|inexigibilidade/.test(modalidade);
+  if(ehDispensa && (emailNoTexto || /e-?mail|correio eletr/i.test(textoPncp))){
+    return { classe:'email', curto: emailNoTexto ? 'Enviar por e-mail' : 'Enviar por e-mail (o texto fala)',
+      texto: emailNoTexto ? `O PNCP traz o e-mail ${emailNoTexto} — confirme no edital` : 'O texto da dispensa no PNCP fala em e-mail — confirme no edital',
+      email:true };
+  }
   if(ehDispensa && !temPortal){
     return { classe:'email', curto:'Provavelmente por e-mail',
       texto:'Dispensa sem portal de disputa — costuma ser proposta por e-mail. Confirme no edital',
@@ -41224,16 +41403,24 @@ function licComoDisputa(o){
   const d = String(o.modoDisputa||'').toLowerCase();
   const modalidade = String(o.modalidadeNome||'').toLowerCase();
 
+  /* 01/12/2026: "mostrar se a proposta é com disputa ou sem disputa" — o
+     rótulo diz com todas as letras (e continua tendo "Tem lance" / "Só proposta") */
   if(/aberto[\s-]*e[\s-]*fechado|aberto[\s-]*fechado/.test(d))
-    return { classe:'lance', curto:'Tem lance', texto:'Aberto e fechado: tem sessão de lances e depois proposta final fechada — alguém precisa estar na hora' };
+    return { classe:'lance', curto:'Com disputa · Tem lance', texto:'Aberto e fechado: tem sessão de lances e depois proposta final fechada — alguém precisa estar na hora' };
   if(/fechado[\s-]*e[\s-]*aberto|fechado[\s-]*aberto/.test(d))
-    return { classe:'lance', curto:'Tem lance', texto:'Fechado e aberto: manda a proposta e depois tem disputa de lances' };
+    return { classe:'lance', curto:'Com disputa · Tem lance', texto:'Fechado e aberto: manda a proposta e depois tem disputa de lances' };
   if(/aberto/.test(d))
-    return { classe:'lance', curto:'Tem lance', texto:'Modo aberto: disputa de lances ao vivo — alguém precisa estar na frente do computador' };
+    return { classe:'lance', curto:'Com disputa · Tem lance', texto:'Modo aberto: disputa de lances ao vivo — alguém precisa estar na frente do computador' };
+  /* o texto da dispensa fala em disputa/lance */
+  const txt = [o.objeto, o.complemento].filter(Boolean).join(' ').toLowerCase();
+  if(/sem\s+disputa|sem\s+lances?/.test(txt))
+    return { classe:'proposta', curto:'Sem disputa · Só proposta', texto:'O texto da dispensa diz que é sem disputa — confirme no edital' };
+  if(/disputa\s+(de\s+)?lances?|sess[aã]o\s+de\s+lances?|com\s+disputa/.test(txt))
+    return { classe:'lance', curto:'Com disputa · Tem lance', texto:'O texto da dispensa fala em disputa de lances — confirme no edital' };
   if(/fechado/.test(d))
-    return { classe:'proposta', curto:'Só proposta', texto:'Modo fechado: manda a proposta e espera o resultado, sem lance' };
+    return { classe:'proposta', curto:'Sem disputa · Só proposta', texto:'Modo fechado: manda a proposta e espera o resultado, sem lance' };
   if(/nao se aplica|não se aplica|n[aã]o aplic/.test(d) || (!d && /dispensa|inexigibilidade/.test(modalidade)))
-    return { classe:'proposta', curto:'Só proposta', texto:'Sem modo de disputa no PNCP — dispensa assim costuma ser só mandar a proposta. Confirme no edital' };
+    return { classe:'proposta', curto:'Sem disputa · Só proposta', texto:'Sem modo de disputa no PNCP — dispensa assim costuma ser só mandar a proposta. Confirme no edital' };
   if(d)
     return { classe:'talvez', curto:escapeHtml(o.modoDisputa), texto:`O PNCP diz "${o.modoDisputa}" — confira no edital se tem sessão de lances` };
   return { classe:'talvez', curto:'Não informado', texto:'O arquivo do PNCP não trouxe o modo de disputa — confira no edital' };
@@ -41709,9 +41896,11 @@ function licTarjasComoParticipar(o, compacto){
   const cor = c => c==='email' ? 'var(--positive)' : c==='portal' ? 'var(--primary)' : c==='lance' ? 'var(--warning)' : c==='proposta' ? 'var(--positive)' : 'var(--ink-soft)';
   const icone = c => c==='email' ? '✉️' : c==='portal' ? '🔒' : c==='lance' ? '⚡' : c==='proposta' ? '📄' : '•';
   if(compacto){
-    return `<div class="lic-participar">
-      <span class="tag" style="color:${cor(env.classe)};border-color:${cor(env.classe)};" title="${escapeAttr(env.texto)}">${icone(env.classe)} ${escapeHtml(env.curto)}</span>
-      <span class="tag" style="color:${cor(dis.classe)};border-color:${cor(dis.classe)};" title="${escapeAttr(dis.texto)}">${icone(dis.classe)} ${escapeHtml(dis.curto)}</span>
+    /* 01/12/2026: mais à vista — fundo colorido e letra maior */
+    const est = c => `color:${cor(c)};border:1.5px solid ${cor(c)};background:color-mix(in srgb, ${cor(c)} 10%, transparent);font-weight:700;font-size:12.5px;padding:3px 10px;border-radius:999px;`;
+    return `<div class="lic-participar" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+      <span class="tag" style="${est(env.classe)}" title="${escapeAttr(env.texto)}">${icone(env.classe)} ${escapeHtml(env.curto)}</span>
+      <span class="tag" style="${est(dis.classe)}" title="${escapeAttr(dis.texto)}">${icone(dis.classe)} ${escapeHtml(dis.curto)}</span>
     </div>`;
   }
   return `
@@ -45697,6 +45886,8 @@ function licAplicarRespostaIA(l, dado){
     l.criterio = g ? 'global' : 'item';
     if(!pc.tipo) pc.tipo = g ? 'MENOR PREÇO GLOBAL' : 'MENOR PREÇO POR ITEM';
   }
+  /* 01/12/2026: leu os arquivos → confere com o que veio do PNCP */
+  if(!ehContinuacao){ try{ licConferirComPncp(l, d, leitura); }catch(e){} }
 
   /* ---- os itens ---- */
   const itensIA = Array.isArray(dado.itens) ? dado.itens.filter(x=>x && (x.descricao||'').trim()) : [];
@@ -46121,6 +46312,8 @@ function licLeituraHtml(l){
       </div>`:''}
 
     ${licAvisoNaoLeu(l)}
+
+    ${licConferenciaHtml(l)}
 
     ${licFaixaEnvio(l)}
 
@@ -70075,7 +70268,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '01/12/2026 18:42';
+const SISTEMA_VERSAO = '01/12/2026 19:42';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
