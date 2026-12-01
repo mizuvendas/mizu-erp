@@ -5171,44 +5171,91 @@ function vvPeriodo(){
   return { ini: f.ini || '0000-01-01', fim: f.fim || '9999-12-31', rot: (f.ini ? fmtDate(f.ini) : 'início') + ' a ' + (f.fim ? fmtDate(f.fim) : 'hoje') };
 }
 /* cada registro: { vendedor, sit, data, valor, comissao, clienteId, numero, tipo } */
-function vvRegistros(){
+function vvRegistros(ignorados){
   const regs = [];
   const vendaDoOrc = new Set();
+  const orcIds = new Set((STATE.orcamentos || []).map(o=>o.id));
   (STATE.orcamentos || []).forEach(o=>{
     if(o.origemLicitacao) return;
     const sit = orcSituacao(o);
     if(sit === 'rascunho' || sit === 'cancelada') return;
     if(o.vendaGeradaId) vendaDoOrc.add(o.vendaGeradaId);
+    /* "🚫 não contar" (lançado errado / repetido) — sai das contas, fica numa lista à parte */
+    if(o.naoContarRelatorio){ if(ignorados) ignorados.push({ tipo:'orc', id:o.id, numero:o.numero, clienteId:o.clienteId, vendedor:vvNome(o.vendedor), data:String(o.data||'').slice(0,10) }); return; }
     let data = String(o.data || ''), venda = null;
     if(sit === 'concluida' && o.vendaGeradaId){
       venda = (STATE.vendas || []).find(v=>v.id === o.vendaGeradaId);
       if(venda && venda.data) data = String(venda.data);
     }
     let c; try{ c = calcularVenda(venda || o); }catch(e){ c = { bruto: 0, comissao: 0 }; }
+    /* 01/12/2026: "por que a comissão dá 181,70 se ele vendeu 12.780 e ganha 2%?"
+       — a conta antiga só pegava venda com a caixinha "tem comissão" marcada.
+       Regra dela: toda venda com vendedor tem comissão. Escolar usa o % dele. */
+    c = Object.assign({}, c, { comissao: (c.bruto || 0) * vvPctComissao(o) / 100 });
+    /* 01/12/2026: com "🤝 ajuda", a comissão é meio a meio; o valor da venda
+       fica com o vendedor do orçamento e o ajudante ganha a metade da comissão */
+    const ajuda = (o.vendedorAjuda && vvNome(o.vendedorAjuda) !== vvNome(o.vendedor)) ? vvNome(o.vendedorAjuda) : '';
+    const com = sit === 'concluida' ? (c.comissao || 0) : 0;
     regs.push({ vendedor: vvNome(o.vendedor), sit: sit === 'a_enviar' ? 'aguardando' : sit, data: data.slice(0,10),
-      valor: c.bruto || 0, comissao: sit === 'concluida' ? (c.comissao || 0) : 0, clienteId: o.clienteId, numero: o.numero, tipo: 'orc', id: o.id });
+      valor: c.bruto || 0, comissao: ajuda ? com / 2 : com, comissaoCheia: com, ajuda, clienteId: o.clienteId, numero: o.numero, tipo: 'orc', id: o.id });
+    if(ajuda) regs.push({ vendedor: ajuda, sit: 'ajuda', data: data.slice(0,10), valor: 0, comissao: com / 2, comissaoCheia: com,
+      ajudou: vvNome(o.vendedor), sitOrc: sit === 'a_enviar' ? 'aguardando' : sit, valorOrc: c.bruto || 0, clienteId: o.clienteId, numero: o.numero, tipo: 'orc', id: o.id });
   });
   (STATE.vendas || []).forEach(v=>{
     if(v.status === 'cancelada' || vendaDoOrc.has(v.id) || !String(v.vendedor || '').trim()) return;
+    /* 01/12/2026: "repetiu 2 vezes o orçamento 160 e o 189" — a venda que
+       nasceu de um orçamento já conta pelo orçamento (mesmo que o orçamento
+       aponte pra outra venda, de uma conversão repetida) */
+    if(v.orcamentoId && orcIds.has(v.orcamentoId)) return;
+    if(v.naoContarRelatorio){ if(ignorados) ignorados.push({ tipo:'venda', id:v.id, numero:null, clienteId:v.clienteId, vendedor:vvNome(v.vendedor), data:String(v.data||'').slice(0,10) }); return; }
     let c; try{ c = calcularVenda(v); }catch(e){ c = { bruto: 0, comissao: 0 }; }
     regs.push({ vendedor: vvNome(v.vendedor), sit: 'concluida', data: String(v.data || '').slice(0,10), valor: c.bruto || 0,
-      comissao: c.comissao || 0, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
+      comissao: (c.bruto || 0) * vvPctComissao(v) / 100, clienteId: v.clienteId, numero: null, tipo: 'venda', id: v.id });
   });
-  return regs;
+  /* "deixar só Geraldo, Gilberto e Neto" — nomes fora da lista de vendedores não entram */
+  const valem = new Set(getVendedoresUnicos().map(n=>vvNome(n)));
+  return regs.filter(r=>valem.has(r.vendedor));
+}
+function vvNaoContar(tipo, id, nao){
+  const lista = tipo === 'venda' ? STATE.vendas : STATE.orcamentos;
+  const r = (lista || []).find(x=>x.id === id); if(!r) return;
+  if(nao) r.naoContarRelatorio = true; else delete r.naoContarRelatorio;
+  saveState();
+  showToast(nao ? 'Tirado do relatório (dá pra voltar lá embaixo).' : 'Voltou a contar no relatório.', 'success');
+  renderVendasVendedor();
+}
+function vvVerItens(tipo, id){
+  if(tipo === 'venda'){ if(typeof abrirDetalheVendaCliente === 'function') abrirDetalheVendaCliente(id); }
+  else verDetalheOrcamento(id);
+}
+/* a lista de baixo (e do PDF): mais novo primeiro; "Só vendas concluídas" deixa só as vendas */
+function vvListaDetalhe(regs){
+  let l = regs.slice();
+  if(VV_FILTRO.soConcluidas) l = l.filter(r=>r.sit === 'concluida' || (r.sit === 'ajuda' && r.sitOrc === 'concluida'));
+  return l.sort((a,b)=>b.data.localeCompare(a.data));
+}
+function vvPctComissao(o){
+  if(o && o.escolar && o.escolar.comissaoPct != null) return Number(o.escolar.comissaoPct) || 0;
+  return Number((STATE.config || {}).comissaoPct) || 0;
 }
 function vvResumo(regs){
   const por = {};
   regs.forEach(r=>{
-    const p = por[r.vendedor] || (por[r.vendedor] = { vendedor: r.vendedor, n:{}, v:{}, comissao: 0, total: 0, nTotal: 0 });
+    const p = por[r.vendedor] || (por[r.vendedor] = { vendedor: r.vendedor, n:{}, v:{}, comissao: 0, total: 0, nTotal: 0, ajudas: 0, divididas: 0 });
+    p.comissao += r.comissao;
+    /* ajudou num orçamento de outro: conta a ajuda e a metade da comissão, não o volume */
+    if(r.sit === 'ajuda'){ p.ajudas++; return; }
+    if(r.ajuda) p.divididas++;
     p.n[r.sit] = (p.n[r.sit] || 0) + 1; p.v[r.sit] = (p.v[r.sit] || 0) + r.valor;
-    p.comissao += r.comissao; p.total += r.valor; p.nTotal++;
+    p.total += r.valor; p.nTotal++;
   });
   return Object.values(por).sort((a,b)=>(b.v.concluida || 0) - (a.v.concluida || 0) || b.total - a.total);
 }
 function renderVendasVendedor(){
   const box = document.getElementById('vendas-vendedor-content'); if(!box) return;
-  const todos = vvRegistros();
-  const nomes = [...new Set(todos.map(r=>r.vendedor))].filter(n=>n !== '(sem vendedor)').sort();
+  const ignorados = [];
+  const todos = vvRegistros(ignorados);
+  const nomes = getVendedoresUnicos().map(n=>vvNome(n));
   const per = vvPeriodo();
   let regs = todos.filter(r=>r.data >= per.ini && r.data <= per.fim);
   if(VV_FILTRO.vendedor) regs = regs.filter(r=>r.vendedor === VV_FILTRO.vendedor);
@@ -5221,13 +5268,21 @@ function renderVendasVendedor(){
   box.innerHTML = `
     <div class="card">
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-        <div class="field" style="margin:0;min-width:180px;"><label>Vendedor</label>
-          <select id="vv-vendedor"><option value="">Todos</option>${nomes.map(n=>`<option value="${escapeAttr(n)}" ${VV_FILTRO.vendedor===n?'selected':''}>${escapeHtml(n)}</option>`).join('')}</select></div>
+        <!-- 01/12/2026: "o nome igual ao do orçamento, colorido, e a gente escolhe" -->
+        <div class="field" style="margin:0;"><label>Vendedor</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${[['', 'Todos', '#555']].concat(nomes.map(n=>[n, n, orcCorVendedor(n) || '#888'])).map(([v, rot, cor])=>{ const on = VV_FILTRO.vendedor === v;
+              return `<button type="button" class="vv-vend" data-v="${escapeAttr(v)}" style="padding:6px 12px;border-radius:999px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;
+                border:2px solid ${cor};background:${on ? cor : 'transparent'};color:${on ? '#fff' : cor};">${escapeHtml(rot)}</button>`; }).join('')}
+          </div></div>
         <div class="field" style="margin:0;min-width:170px;"><label>Período</label>
           <select id="vv-periodo">${[['hoje','Hoje'],['mes','Este mês'],['mes-passado','Mês passado'],['3meses','Últimos 3 meses'],['ano','Este ano'],['custom','Escolher datas']].map(([v,r])=>`<option value="${v}" ${VV_FILTRO.periodo===v?'selected':''}>${r}</option>`).join('')}</select></div>
         <div class="field" style="margin:0;${VV_FILTRO.periodo==='custom'?'':'display:none;'}" id="vv-datas"><label>De / até</label>
           <div style="display:flex;gap:6px;"><input type="date" id="vv-ini" value="${escapeAttr(VV_FILTRO.ini)}"><input type="date" id="vv-fim" value="${escapeAttr(VV_FILTRO.fim)}"></div></div>
         <div class="help-text" style="margin:0 0 8px;">${escapeHtml(per.rot)}${VV_FILTRO.vendedor ? ' · ' + escapeHtml(VV_FILTRO.vendedor) : ' · todos os vendedores'}</div>
+        <label style="display:flex;align-items:center;gap:6px;margin:0 0 8px;cursor:pointer;font-size:13px;white-space:nowrap;">
+          <input type="checkbox" id="vv-so-concluidas" ${VV_FILTRO.soConcluidas ? 'checked' : ''}> Só vendas concluídas</label>
+        <button type="button" class="btn btn-sm" id="vv-pdf" style="margin:0 0 6px auto;">📄 PDF</button>
       </div>
     </div>
     <div class="kpi-row">
@@ -5246,30 +5301,48 @@ function renderVendasVendedor(){
     <div class="card"><h3>Vendas concluídas mês a mês <span class="hint">cada linha um vendedor — últimos 6 meses</span></h3><div class="chart-box" style="height:260px;"><canvas id="vv-graf-meses"></canvas></div></div>
     <div class="card">
       <h3>Por vendedor <span class="hint">orçamentos pela data deles; vendas concluídas pela data da venda</span></h3>
-      <div class="table-wrap"><table class="data-table">
+      <style>.vv-tabela th,.vv-tabela td{text-align:center !important;vertical-align:middle;}</style>
+      <div class="table-wrap"><table class="data-table vv-tabela">
         <thead><tr><th>Vendedor</th><th class="num">Aguardando</th><th class="num">Aprovados</th><th class="num">Em entrega</th><th class="num">Recusados</th><th class="num">Vendas concluídas</th><th class="num">Conversão</th><th class="num">Ticket médio</th><th class="num">Comissão</th></tr></thead>
         <tbody>${res.length ? res.map(p=>{
           const dec = (p.n.concluida||0) + (p.n.recusado||0);
           const cel = s=>`<td class="num">${fmtMoney(p.v[s]||0)}<div class="help-text" style="margin:0;">${p.n[s]||0}</div></td>`;
-          return `<tr><td><b>${escapeHtml(p.vendedor)}</b></td>${cel('aguardando')}${cel('aprovado')}${cel('entrega')}${cel('recusado')}${cel('concluida')}
+          return `<tr><td><span style="display:inline-block;padding:3px 11px;border-radius:999px;font-size:12.5px;font-weight:700;color:#fff;background:${orcCorVendedor(p.vendedor)||'#888'};">${escapeHtml(p.vendedor)}</span></td>${cel('aguardando')}${cel('aprovado')}${cel('entrega')}${cel('recusado')}${cel('concluida')}
             <td class="num">${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
             <td class="num">${p.n.concluida ? fmtMoney((p.v.concluida||0)/p.n.concluida) : '—'}</td>
-            <td class="num"><b>${fmtMoney(p.comissao)}</b></td></tr>`;
+            <td class="num"><b>${fmtMoney(p.comissao)}</b>${(p.ajudas || p.divididas) ? `<div class="help-text" style="margin:0;">🤝 ${[p.divididas ? p.divididas + ' dividida' + (p.divididas > 1 ? 's' : '') : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</div>` : ''}</td></tr>`;
         }).join('') : '<tr><td colspan="9" style="text-align:center;color:var(--ink-faint);padding:16px;">Nada neste período.</td></tr>'}</tbody>
       </table></div>
+      <p class="help-text" style="margin:8px 0 0;">🤝 Orçamento com ajuda: a comissão é dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</p>
     </div>
-    ${VV_FILTRO.vendedor ? `<div class="card"><h3>Orçamentos e vendas de ${escapeHtml(VV_FILTRO.vendedor)} <span class="hint">${escapeHtml(per.rot)}</span></h3>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th></tr></thead><tbody>
-      ${regs.slice().sort((a,b)=>b.data.localeCompare(a.data)).map(r=>{
+    ${(VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<div class="card"><h3>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')} <span class="hint">${escapeHtml(per.rot)} · clique no cliente pra ver o que foi vendido · 🚫 tira do relatório (lançado errado / repetido)</span></h3>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th>${VV_FILTRO.vendedor ? '' : '<th>Vendedor</th>'}<th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th><th></th></tr></thead><tbody>
+      ${vvListaDetalhe(regs).map(r=>{
         const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
-        const s = VV_SITS.find(x=>x[0] === r.sit);
+        const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
+        const rotSit = s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit;
+        const nota = r.sit === 'ajuda' ? `<div class="help-text" style="margin:0;">🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</div>`
+                   : (r.ajuda ? `<div class="help-text" style="margin:0;">🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</div>` : '');
         return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : (r.tipo === 'venda' ? 'venda' : '—')}</td>
-          <td>${escapeHtml(cli ? cli.nome : '—')}</td><td><span style="color:${s ? s[2] : 'inherit'};font-weight:600;">${escapeHtml(s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit)}</span></td>
-          <td class="num">${fmtMoney(r.valor)}</td><td class="num">${r.comissao ? fmtMoney(r.comissao) : '—'}</td></tr>`;
-      }).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
-      </tbody></table></div></div>` : ''}`;
-  box.querySelector('#vv-vendedor').onchange = e=>{ VV_FILTRO.vendedor = e.target.value; renderVendasVendedor(); };
+          <td><a href="#" onclick="vvVerItens('${r.tipo}','${r.id}');return false;" title="Ver o que foi vendido">${escapeHtml(cli ? cli.nome : '—')}</a>${nota}</td>
+          ${VV_FILTRO.vendedor ? '' : `<td><span style="display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;background:${orcCorVendedor(r.vendedor)||'#888'};">${escapeHtml(r.vendedor)}</span></td>`}
+          <td><span style="color:${s ? s[2] : 'inherit'};font-weight:600;">${escapeHtml(rotSit)}</span></td>
+          <td class="num">${r.sit === 'ajuda' ? `<span style="color:var(--ink-faint);">${fmtMoney(r.valorOrc)}</span>` : fmtMoney(r.valor)}</td><td class="num">${r.comissao ? fmtMoney(r.comissao) + (r.comissaoCheia && r.comissaoCheia !== r.comissao ? `<div class="help-text" style="margin:0;">de ${fmtMoney(r.comissaoCheia)}</div>` : '') : '—'}</td>
+          <td style="white-space:nowrap;"><button class="btn btn-sm" style="padding:1px 7px;" onclick="vvVerItens('${r.tipo}','${r.id}')" title="Ver o que foi vendido">📋</button>
+            ${r.sit === 'ajuda' ? '' : `<button class="btn btn-sm" style="padding:1px 7px;" onclick="vvNaoContar('${r.tipo}','${r.id}',true)" title="Não contar no relatório (lançado errado / repetido)">🚫</button>`}</td></tr>`;
+      }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
+      ${(()=>{ const vl = vvListaDetalhe(regs).filter(r=>r.sit !== 'ajuda'); const tv = vl.reduce((s,r)=>s + r.valor, 0), tc = vvListaDetalhe(regs).reduce((s,r)=>s + r.comissao, 0);
+        return vl.length ? `<tr style="font-weight:700;"><td colspan="${VV_FILTRO.vendedor ? 4 : 5}">Total (${vl.length})</td><td class="num">${fmtMoney(tv)}</td><td class="num">${fmtMoney(tc)}</td><td></td></tr>` : ''; })()}
+      </tbody></table></div></div>` : ''}
+    ${ignorados.length ? `<div class="card"><h3>🚫 Fora do relatório <span class="hint">marcados como errado / repetido — não entram em nenhuma conta</span></h3>
+      ${ignorados.map(g=>{ const cli = (STATE.clientes||[]).find(c=>c.id === g.clienteId);
+        return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0;"><span>${g.numero != null ? '#' + escapeHtml(String(g.numero)) : 'venda'} · ${fmtDate(g.data)} · ${escapeHtml(cli ? cli.nome : '—')} · ${escapeHtml(g.vendedor)}</span>
+          <button class="btn btn-sm" onclick="vvVerItens('${g.tipo}','${g.id}')">📋</button>
+          <button class="btn btn-sm" onclick="vvNaoContar('${g.tipo}','${g.id}',false)">↩ Voltar a contar</button></div>`; }).join('')}</div>` : ''}`;
+  box.querySelectorAll('.vv-vend').forEach(bt=>bt.onclick = ()=>{ VV_FILTRO.vendedor = bt.dataset.v; renderVendasVendedor(); });
+  box.querySelector('#vv-so-concluidas').onchange = e=>{ VV_FILTRO.soConcluidas = e.target.checked; renderVendasVendedor(); };
   box.querySelector('#vv-periodo').onchange = e=>{ VV_FILTRO.periodo = e.target.value; renderVendasVendedor(); };
+  box.querySelector('#vv-pdf').onclick = ()=>vvPdf(res, regs, per, tot, conv);
   ['vv-ini','vv-fim'].forEach(id=>{ const el = box.querySelector('#' + id); if(el) el.onchange = ()=>{ VV_FILTRO[id === 'vv-ini' ? 'ini' : 'fim'] = el.value; renderVendasVendedor(); }; });
 
   /* gráficos (o seletor de tipo — pizza, barras, linha — vem do criarGraficoSeguro) */
@@ -5291,6 +5364,49 @@ function renderVendasVendedor(){
       datasets: nomesMes.map((n,i)=>({ label: n, data: meses.map(m=>Math.round(base.filter(r=>r.vendedor === n && r.data.slice(0,7) === m).reduce((s,r)=>s + r.valor, 0)*100)/100),
         borderColor: cores[i % cores.length], backgroundColor: cores[i % cores.length], tension: .25 })) },
     options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ position:'bottom' } } } });
+}
+/* 01/12/2026: "o relatório de vendedor apenas em PDF" — a mesma conta da tela,
+   numa folha limpa (Salvar como PDF na janela de impressão) */
+function vvPdf(res, regs, per, tot, conv){
+  const j = window.open('', '_blank');
+  if(!j){ showToast('O navegador bloqueou a janela do PDF — libere pop-ups pra este site.', 'error'); return; }
+  const m = v=>escapeHtml(fmtMoney(v || 0));
+  const linhas = res.map(p=>{
+    const dec = (p.n.concluida||0) + (p.n.recusado||0);
+    return `<tr><td><b>${escapeHtml(p.vendedor)}</b></td><td>${m(p.v.aguardando)}</td><td>${m(p.v.aprovado)}</td><td>${m(p.v.entrega)}</td><td>${m(p.v.recusado)}</td>
+      <td>${m(p.v.concluida)} <small>(${p.n.concluida||0})</small></td><td>${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
+      <td><b>${m(p.comissao)}</b>${(p.ajudas||p.divididas) ? `<br><small>🤝 ${[p.divididas ? p.divididas + ' dividida(s)' : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</small>` : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="8">Nada neste período.</td></tr>';
+  const detalhe = (VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<h2>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')}</h2>
+    <table><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Situação</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
+    ${vvListaDetalhe(regs).map(r=>{
+      const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
+      const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
+      const nota = r.sit === 'ajuda' ? `<br><small>🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</small>` : (r.ajuda ? `<br><small>🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</small>` : '');
+      return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : 'venda'}</td><td>${escapeHtml(cli ? cli.nome : '—')}${VV_FILTRO.vendedor ? '' : ` <small>(${escapeHtml(r.vendedor)})</small>`}${nota}</td>
+        <td>${escapeHtml(s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit)}</td><td>${m(r.sit === 'ajuda' ? r.valorOrc : r.valor)}</td><td>${r.comissao ? m(r.comissao) : '—'}</td></tr>`;
+    }).join('')}
+    ${(()=>{ const l = vvListaDetalhe(regs); const vl = l.filter(r=>r.sit !== 'ajuda');
+      return `<tr><td colspan="4"><b>Total (${vl.length})</b></td><td><b>${m(vl.reduce((s,r)=>s + r.valor, 0))}</b></td><td><b>${m(l.reduce((s,r)=>s + r.comissao, 0))}</b></td></tr>`; })()}
+    </tbody></table>` : '';
+  j.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Vendas por vendedor - ${escapeHtml(per.rot)}</title>
+    <style>body{font-family:Arial,sans-serif;font-size:12px;color:#222;margin:24px;}h1{font-size:18px;margin:0 0 4px;}h2{font-size:14px;margin:18px 0 6px;}
+    .sub{color:#666;margin-bottom:12px;}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}.k{border:1px solid #ccc;border-radius:6px;padding:6px 10px;}
+    .k b{display:block;font-size:14px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top;}
+    th{background:#f2f2f2;}small{color:#666;}@media print{button{display:none;}}</style></head><body>
+    <h1>Vendas por vendedor</h1>
+    <div class="sub">${escapeHtml(per.rot)} · ${VV_FILTRO.vendedor ? escapeHtml(VV_FILTRO.vendedor) : 'todos os vendedores'} · emitido em ${escapeHtml(new Date().toLocaleString('pt-BR'))}</div>
+    <div class="kpis">
+      <div class="k">Aguardando<b>${m(tot.v.aguardando)}</b></div><div class="k">Aprovados<b>${m(tot.v.aprovado)}</b></div>
+      <div class="k">Em entrega<b>${m(tot.v.entrega)}</b></div><div class="k">Vendas concluídas<b>${m(tot.v.concluida)}</b></div>
+      <div class="k">Recusados<b>${m(tot.v.recusado)}</b></div><div class="k">Comissão<b>${m(tot.comissao)}</b></div>
+      <div class="k">Conversão<b>${conv == null ? '—' : conv + '%'}</b></div></div>
+    <table><thead><tr><th>Vendedor</th><th>Aguardando</th><th>Aprovados</th><th>Em entrega</th><th>Recusados</th><th>Vendas concluídas</th><th>Conversão</th><th>Comissão</th></tr></thead>
+    <tbody>${linhas}</tbody></table>
+    <p><small>🤝 Orçamento com ajuda: comissão dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</small></p>
+    ${detalhe}
+    <scr` + `ipt>window.onload = () => window.print();</scr` + `ipt></body></html>`);
+  j.document.close();
 }
 RENDERERS['vendas-vendedor'] = renderVendasVendedor;
 /* ======== fim VENDAS POR VENDEDOR ======== */
@@ -6423,10 +6539,23 @@ function vendaAcrescimo(venda){
     ? Number(venda.acrescimo.valor) : 0;
 }
 
+/* 01/12/2026: "todas as vendas feitas em nome de um vendedor é 2% — atualiza
+   tudo pra com comissão". Vendedor preenchido = comissão, mesmo com a caixinha
+   desmarcada. Fora disso: escolar (tem o % dele) e licitação (conta própria). */
+function vendaTemComissao(venda){
+  if(!venda) return false;
+  if(venda.temComissao) return true;
+  if(!String(venda.vendedor || '').trim()) return false;
+  if(venda.escolar || venda.origemLicitacao) return false;
+  if(venda.orcamentoId){
+    const o = (STATE.orcamentos || []).find(x=>x.id === venda.orcamentoId);
+    if(o && (o.escolar || o.origemLicitacao)) return false;
+  }
+  return true;
+}
 function calcularVenda(venda){
-  // temComissao é uma decisão explícita tomada no lançamento da venda (checkbox),
-  // não mais inferida pelo campo vendedor estar preenchido ou não.
-  const temComissao = !!venda.temComissao;
+  // temComissao: a caixinha OU vendedor preenchido (regra de 01/12/2026)
+  const temComissao = vendaTemComissao(venda);
   const acrescimo = vendaAcrescimo(venda);
   // "brutoTotalmenteOriginal" é o valor CHEIO da venda, sem NENHUM desconto —
   // nem o desconto por item, nem o desconto geral da venda. É esse valor que
@@ -13280,6 +13409,25 @@ function orcVendedorMudou(){
   com.dispatchEvent(new Event('change', { bubbles:true }));
 }
 
+/* 01/12/2026: "🤝 Teve ajuda de" — o outro vendedor que ajudou a fechar.
+   A comissão do orçamento é dividida meio a meio (2% → 1% pra cada). */
+function opcoesAjudaHtml(valorAtual, principal){
+  const atual = String(valorAtual||'').trim().toUpperCase();
+  const p = String(principal||'').trim().toUpperCase();
+  const lista = getVendedoresUnicos().filter(n => n.toUpperCase() !== p || n.toUpperCase() === atual);
+  let html = '<option value="">— ninguém (comissão inteira) —</option>';
+  html += lista.map(n => `<option value="${escapeAttr(n)}"${atual && n.toUpperCase()===atual?' selected':''}>${escapeHtml(n)}</option>`).join('');
+  if(atual && !lista.some(n=>n.toUpperCase()===atual)) html += `<option value="${escapeAttr(valorAtual)}" selected>${escapeHtml(valorAtual)} (antigo)</option>`;
+  return html;
+}
+/* quanto da comissão fica com cada um: [{vendedor, parte}] */
+function comissaoPartes(o){
+  const v = String((o && o.vendedor) || '').trim().toUpperCase();
+  const a = String((o && o.vendedorAjuda) || '').trim().toUpperCase();
+  if(a && a !== v) return [{ vendedor: v, parte: 0.5 }, { vendedor: a, parte: 0.5 }];
+  return [{ vendedor: v, parte: 1 }];
+}
+
 function opcoesVendedorHtml(valorAtual){
   const lista = getVendedoresUnicos();
   const atual = String(valorAtual||'').trim();
@@ -16797,11 +16945,14 @@ function orcEscHtml(){
               <option value="">Selecione...</option>
               ${ordenados.map(cl=>`<option value="${cl.id}" ${cl.id===e.clienteId?'selected':''}>${escapeHtml(cl.nome)}</option>`).join('')}
             </select>
-            <button type="button" class="btn btn-sm" onclick="orcEscNovoCliente()" style="white-space:nowrap;">+ Nova</button></div>
+            <button type="button" class="btn btn-sm" onclick="orcEscNovoCliente()" style="white-space:nowrap;">+ Nova</button>
+            ${e.clienteId ? `<button type="button" class="btn btn-sm" onclick="orcEditarCadastroCliente('${escapeAttr(e.clienteId)}','esc')" title="Corrigir o cadastro da escola (e-mail, telefone, endereço...) sem sair do orçamento" style="white-space:nowrap;">✏️ Cadastro</button>` : ''}</div>
             ${escolas.length ? '' : '<div class="help-text">Nenhum cliente cadastrado como Escola ainda — mostrando todos.</div>'}`)}
         ${campo('Data <span class="req">*</span>', `<input type="date" id="esc-data" value="${att(e.data)}" onchange="orcEscCampo('data',this.value)">`)}
         ${campo('Validade (dias)', `<input type="number" id="esc-validade" min="1" step="1" value="${att(e.validadeDias)}" onchange="orcEscCampo('validadeDias',this.value)">`)}
         ${campo('Vendedor / Comissionado <span class="req">*</span>', `<select id="esc-vendedor" onchange="orcEscCampo('vendedor',this.value)">${opcoesVendedorHtml(e.vendedor)}</select>`)}
+        ${campo('🤝 Teve ajuda de', `<select id="esc-vendedor-ajuda" onchange="orcEscCampo('vendedorAjuda',this.value)">${opcoesAjudaHtml(e.vendedorAjuda, e.vendedor)}</select>
+            <div class="help-text">Com ajuda, a comissão é dividida meio a meio.</div>`)}
         ${campo('Responsável', `<input type="text" id="esc-responsavel" value="${att(e.responsavel)}" onchange="orcEscCampo('responsavel',this.value)">`)}
         ${campo('Cargo', `<input type="text" id="esc-cargo" value="${att(e.cargo)}" onchange="orcEscCampo('cargo',this.value)">`)}
         ${campo('Nº de pesquisa', `<input type="text" id="esc-pesquisa" value="${att(e.numeroPesquisa)}" onchange="orcEscCampo('numeroPesquisa',this.value)">`)}
@@ -16936,6 +17087,7 @@ function orcAbrirObservacoes(id){
   const linha = c => `<div class="orc-obs-ct" style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
       <input type="text" class="orc-obs-nome" placeholder="Responsável (quem atende)" value="${escapeAttr(c.nome)}" style="flex:1 1 50%;min-width:0;">
       <input type="tel" class="orc-obs-fone" inputmode="tel" placeholder="Telefone / WhatsApp" value="${escapeAttr(c.fone)}" style="flex:1 1 50%;min-width:0;">
+      <button type="button" class="btn btn-sm orc-obs-zap" title="Abrir no WhatsApp" style="padding:2px 8px;">💬</button>
       <button type="button" class="btn btn-sm orc-obs-tirar" title="Tirar este contato" style="padding:2px 8px;">✕</button>
     </div>`;
   const prazo = o.prazoEnvio ? `<div style="background:#FBF0DC;color:#8A5A10;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-weight:600;">
@@ -16954,13 +17106,16 @@ function orcAbrirObservacoes(id){
       <div class="field"><label>🗒️ Anotações (só pra gente — não saem no PDF)</label>
         <textarea id="orc-obs-anot" rows="4" placeholder="Ex.: liguei dia 02, a diretora pediu pra retornar sexta">${escapeHtml(o.anotacoes || '')}</textarea></div>
       <p class="help-text" style="margin:0 0 6px;">E-mail e contatos também ficam gravados no cadastro do cliente.</p>
-      <div class="modal-actions">
+      <div class="modal-actions" style="flex-wrap:wrap;">
+        ${cli ? `<button class="btn" id="orc-obs-cadastro" style="margin-right:auto;" title="Abre o cadastro inteiro do cliente (endereço, CNPJ, e-mail...)">✏️ Editar cadastro completo</button>` : ''}
         <button class="btn" id="orc-obs-fechar">Fechar</button>
         <button class="btn btn-primary" id="orc-obs-salvar">💾 Salvar</button>
       </div></div>`;
   document.body.appendChild(m);
   const lista = m.querySelector('#orc-obs-lista');
   lista.addEventListener('click', ev=>{
+    const z = ev.target.closest('.orc-obs-zap');
+    if(z){ waAbrir(z.closest('.orc-obs-ct').querySelector('.orc-obs-fone').value); return; }
     const b = ev.target.closest('.orc-obs-tirar'); if(!b) return;
     b.closest('.orc-obs-ct').remove();
     if(!lista.children.length) lista.insertAdjacentHTML('beforeend', linha({nome:'', fone:''}));
@@ -16975,6 +17130,8 @@ function orcAbrirObservacoes(id){
     showToast('E-mail copiado: ' + v, 'success');
   };
   m.querySelector('#orc-obs-fechar').onclick = ()=>m.remove();
+  const btnCad = m.querySelector('#orc-obs-cadastro');
+  if(btnCad) btnCad.onclick = ()=>orcEditarCadastroCliente(cli.id, id);
   m.addEventListener('click', ev=>{ if(ev.target === m) m.remove(); });
   m.querySelector('#orc-obs-salvar').onclick = ()=>{
     const email = m.querySelector('#orc-obs-email').value.trim();
@@ -17018,7 +17175,7 @@ function orcEscCampo(campo, valor){
   if(campo === 'clienteId'){ e.emailEnvio = ''; e.salvarEmailCliente = false; }
   /* o e-mail NÃO redesenha a tela: redesenhar no meio da digitação jogava o
      cursor pro começo do e-mail (27/11/2026) */
-  if(['freteFornecedor','freteCliente','comissaoPct','impostoPct','clienteId'].includes(campo)) orcEscDesenhar();
+  if(['freteFornecedor','freteCliente','comissaoPct','impostoPct','clienteId','vendedor'].includes(campo)) orcEscDesenhar();
 }
 
 /* "pra pesquisar o cliente não dá certo" (18/11/2026): a lista de escolas
@@ -17269,6 +17426,7 @@ function orcEscSalvar(){
   const dados = {
     numero, clienteId: e.clienteId, data: e.data, validadeDias: parseInt(e.validadeDias, 10) || 7,
     observacoes: String(e.observacoes || '').trim(), vendedor: e.vendedor,
+    vendedorAjuda: (e.vendedorAjuda && String(e.vendedorAjuda).toUpperCase() !== String(e.vendedor||'').toUpperCase()) ? e.vendedorAjuda : '',
     prazoEntrega: String(e.prazoEntrega || '').trim(), numeroPesquisa: String(e.numeroPesquisa || '').trim(),
     prazoEnvio: String(e.prazoEnvio || '').trim(),
     emailEnvio: orcEscEmailFinal(e),
@@ -17309,7 +17467,7 @@ function orcEscEditar(id){
   const s = o.escolar;
   ORC_ESC = {
     id: o.id, numero: o.numero, clienteId: o.clienteId, data: o.data, validadeDias: o.validadeDias || 7,
-    vendedor: o.vendedor || '', prazoEntrega: o.prazoEntrega || '', prazoEnvio: o.prazoEnvio || '', emailEnvio: o.emailEnvio || '', responsavel: o.responsavel || '',
+    vendedor: o.vendedor || '', vendedorAjuda: o.vendedorAjuda || '', prazoEntrega: o.prazoEntrega || '', prazoEnvio: o.prazoEnvio || '', emailEnvio: o.emailEnvio || '', responsavel: o.responsavel || '',
     cargo: o.cargoResponsavel || '', numeroPesquisa: o.numeroPesquisa || '', observacoes: o.observacoes || '',
     itens: (s.itens || []).map(it=>({ ...it })), pctTodos: s.pctTodos != null ? s.pctTodos : '',
     freteFornecedor: s.freteFornecedor || 0, freteCliente: s.freteCliente || 0,
@@ -18888,6 +19046,11 @@ function renderOrcamentos(){
           <div class="help-text">Obrigatório. Escolhendo, a comissão de ${STATE.config.comissaoPct}% entra sozinha.</div>
         </div>
         <div class="field">
+          <label>🤝 Teve ajuda de</label>
+          <select id="orc-vendedor-ajuda">${opcoesAjudaHtml('', '')}</select>
+          <div class="help-text">Com ajuda, a comissão é dividida meio a meio (ex.: 2% → 1% pra cada).</div>
+        </div>
+        <div class="field">
           <label>Prazo de entrega</label>
           <!-- Dois jeitos de dizer a mesma coisa: um prazo em palavras
                ("5 dias úteis") ou um DIA certo. Escolher a data preenche
@@ -19333,6 +19496,7 @@ function renderOrcamentos(){
             document.getElementById('orc-data').value = rascunho.data||todayISO();
             document.getElementById('orc-validade').value = rascunho.validadeDias||7;
             definirVendedor('orc-vendedor', rascunho.vendedor||'');
+            definirVendedor('orc-vendedor-ajuda', rascunho.vendedorAjuda||'');
             document.getElementById('orc-obs').value = rascunho.observacoes||'';
             carrinhoOrcamentoAtual = rascunho.itens||[];
             atualizarBotaoHistoricoComprasOrcamento();
@@ -20209,6 +20373,7 @@ function coletarDadosOrcamentoEmAndamento(){
     validadeDias: parseInt(document.getElementById('orc-validade').value)||7,
     observacoes: document.getElementById('orc-obs').value.trim(),
     vendedor: document.getElementById('orc-vendedor').value.trim(),
+    vendedorAjuda: ((document.getElementById('orc-vendedor-ajuda') || {}).value || '').trim(),
     prazoEntrega: (document.getElementById('orc-prazo-entrega').value || '').trim(),
     numeroPesquisa: (document.getElementById('orc-num-pesquisa') || {}).value || '',
     responsavel: (document.getElementById('orc-responsavel') || {}).value || '',
@@ -20527,6 +20692,9 @@ function salvarOrcamento(){
   // Dados comuns tanto pra criar quanto pra atualizar um orçamento existente
   const dadosBase = {
     numero, clienteId, data, validadeDias, observacoes, vendedor,
+    /* 01/12/2026: "teve a ajuda um do outro" → comissão meio a meio */
+    vendedorAjuda: (()=>{ const a = ((document.getElementById('orc-vendedor-ajuda') || {}).value || '').trim();
+      return a && a.toUpperCase() !== vendedor.toUpperCase() ? a : ''; })(),
     prazoEntrega, numeroPesquisa, responsavel, cargoResponsavel,
     publico: lerCamposPropostaPublica(),
     temComissao, pagadorId, repassePct: temRepasse ? repassePct : null,
@@ -20617,6 +20785,7 @@ function editarOrcamento(id){
   document.getElementById('orc-validade').value = orcamento.validadeDias;
   document.getElementById('orc-obs').value = orcamento.observacoes||'';
   definirVendedor('orc-vendedor', orcamento.vendedor||'');
+  definirVendedor('orc-vendedor-ajuda', orcamento.vendedorAjuda||'');
   document.getElementById('orc-prazo-entrega').value = orcamento.prazoEntrega || prazoEntregaPadrao();
   atualizarBlocoEscolaOrcamento();
   const poeEscola = (id, v) => { const el = document.getElementById(id); if(el) el.value = v || ''; };
@@ -21298,6 +21467,113 @@ function orcMarcarEnviado(id){
   saveState();
   showToast('Marcado como enviado — foi pra "Aguardando o cliente".', 'success');
   renderListaOrcamentos();
+  hojeRedesenhar();
+}
+
+/* =========================================================
+   01/12/2026: RETORNAR O CONTATO
+   "fiz um orçamento pra empresa e passou 3 dias depois de ter enviado —
+   aí sim pode aparecer a notificação pra mim na página inicial". Vale pra
+   TODO orçamento aguardando o cliente (escolar ou não). Conta do último
+   contato (✓ Falei), senão do envio (✓ Enviei), senão da data do orçamento.
+   ========================================================= */
+const ORC_RETORNO_DIAS = 3;
+function orcDiasSemRetorno(o){
+  const base = String((o && (o.ultimoContato || o.enviadoEm || o.data || o.criadoEm)) || '').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(base)) return 0;
+  return Math.max(0, Math.round((new Date(todayISO() + 'T12:00:00') - new Date(base + 'T12:00:00')) / 86400000));
+}
+function orcParaRetornar(){
+  return (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao && orcSituacao(o)==='aguardando' && orcDiasSemRetorno(o) >= ORC_RETORNO_DIAS)
+    .sort((a,b)=>orcDiasSemRetorno(b) - orcDiasSemRetorno(a));
+}
+function orcFaleiComCliente(id){
+  const o = (STATE.orcamentos||[]).find(x=>x.id === id);
+  if(!o) return;
+  o.ultimoContato = new Date().toISOString();
+  saveState();
+  showToast(`Anotado. Lembro de novo daqui a ${ORC_RETORNO_DIAS} dias se ainda estiver aguardando.`, 'success');
+  if(document.getElementById('orc-cartoes')) renderListaOrcamentos();
+  hojeRedesenhar();
+}
+/* link do WhatsApp (só com número de verdade: DDD + número) */
+function waLink(fone){
+  let d = String(fone || '').replace(/\D/g, '');
+  if(d.length < 10) return '';
+  if(!(d.startsWith('55') && d.length >= 12)) d = '55' + d;
+  return 'https://wa.me/' + d;
+}
+function waAbrir(fone){
+  const l = waLink(fone);
+  if(!l){ showToast('Esse telefone está incompleto (precisa do DDD).', 'error'); return; }
+  window.open(l, '_blank', 'noopener');
+}
+/* "se tiver um e-mail errado no cadastro, a gente precisa editar — o
+   cadastro inteiro do cliente, rápido, no orçamento mesmo" (01/12/2026) */
+function orcEditarCadastroCliente(clienteId, origem){
+  if(!clienteId) return;
+  if(origem && origem !== 'esc') document.getElementById('modal-orc-obs')?.remove();
+  abrirFormCliente(clienteId, cli=>{
+    if(origem === 'esc'){
+      if(typeof ORC_ESC !== 'undefined' && ORC_ESC){
+        const e = orcEsc();
+        if(cli && cli.email) e.emailEnvio = cli.email;
+        if(cli && cli.pessoaContato) e.responsavel = cli.pessoaContato;
+        orcEscDesenhar();
+      }
+    }else if(origem){
+      const o = (STATE.orcamentos||[]).find(x=>x.id === origem);
+      if(o && cli && cli.email && o.emailEnvio !== cli.email){ o.emailEnvio = cli.email; saveState(); }
+      if(document.getElementById('orc-cartoes')) renderListaOrcamentos();
+      orcAbrirObservacoes(origem);
+    }
+  });
+}
+
+/* =========================================================
+   01/12/2026: TELA "HOJE" (no topo do Painel, que é o que abre primeiro)
+   Só orçamento: o que tem que ENVIAR (escolar com prazo de envio) e com
+   quem tem que RETORNAR o contato. Repasse não ("não precisa").
+   + a cópia de segurança, quando faz 7 dias ou mais.
+   ========================================================= */
+function hojeRedesenhar(){
+  if(document.getElementById('hoje-orcamentos') && typeof renderDashboard === 'function') renderDashboard();
+}
+function renderHojeOrcamentos(){
+  const aEnviar = (STATE.orcamentos||[]).filter(o=>orcSituacao(o)==='a_enviar')
+    .sort((a,b)=>String(a.prazoEnvio).localeCompare(String(b.prazoEnvio)));
+  const retornar = orcParaRetornar();
+  const diasBackup = STATE.ultimoBackup ? Math.floor((new Date() - new Date(STATE.ultimoBackup)) / 86400000) : null;
+  const precisaBackup = (typeof sugSouDono !== 'function' || sugSouDono()) && (diasBackup === null || diasBackup >= 7);
+  if(!aEnviar.length && !retornar.length && !precisaBackup) return '';
+  const MAX = 12;
+  const nomeCli = o=>{ const c = (STATE.clientes||[]).find(x=>x.id === o.clienteId); return c ? c.nome : '(cliente removido)'; };
+  const vend = o=>o.vendedor ? `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:${orcCorVendedor(o.vendedor)||'#888'};">${escapeHtml(o.vendedor)}</span>` : '';
+  const zap = o=>{
+    const cli = (STATE.clientes||[]).find(x=>x.id === o.clienteId);
+    const ct = cli ? orcContatosDoCliente(cli).find(c=>waLink(c.fone)) : null;
+    return ct ? `<button class="btn btn-sm" style="padding:2px 8px;" onclick="waAbrir('${escapeAttr(ct.fone)}')" title="WhatsApp ${escapeAttr([ct.nome, ct.fone].filter(Boolean).join(' · '))}">💬 WhatsApp</button>` : '';
+  };
+  const linha = (o, info, botoes)=>`<div class="hoje-linha" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line, #eee);">
+      <b style="min-width:52px;">#${escapeHtml(String(o.numero||''))}</b>
+      <span style="flex:1 1 220px;min-width:0;">${escapeHtml(nomeCli(o))} ${vend(o)}<div class="help-text" style="margin:0;">${info}</div></span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;">${botoes}
+        <button class="btn btn-sm" style="padding:2px 8px;" onclick="orcAbrirObservacoes('${o.id}')" title="Contatos, e-mail e anotações">📝</button></span></div>`;
+  const blocoEnviar = aEnviar.length ? `<div style="margin-top:8px;"><div style="font-weight:700;">⏰ Orçamentos pra ENVIAR (${aEnviar.length})</div>
+      ${aEnviar.slice(0, MAX).map(o=>{ const c = orcContagemPrazo(o.prazoEnvio);
+        return linha(o, `prazo ${escapeHtml(orcDataHoraCurta(o.prazoEnvio))} · <span class="orc-contagem" data-prazo="${escapeAttr(o.prazoEnvio)}" style="font-weight:700;color:${c.cor};">${escapeHtml(c.texto)}</span>`,
+          `<button class="btn btn-sm btn-primary" style="padding:2px 8px;" onclick="orcMarcarEnviado('${o.id}')">✓ Enviei</button>`); }).join('')}</div>` : '';
+  const blocoRetornar = retornar.length ? `<div style="margin-top:10px;"><div style="font-weight:700;">🔔 Retornar o contato — enviados há ${ORC_RETORNO_DIAS}+ dias sem resposta (${retornar.length})</div>
+      ${retornar.slice(0, MAX).map(o=>linha(o, `${orcDiasSemRetorno(o)} dias ${o.ultimoContato ? 'desde o último contato' : (o.enviadoEm ? 'desde o envio' : 'desde o orçamento')} · ${escapeHtml(fmtMoney(calcularVenda(o).bruto))}`,
+          `${zap(o)}<button class="btn btn-sm" style="padding:2px 8px;" onclick="orcFaleiComCliente('${o.id}')" title="Lembra de novo daqui a ${ORC_RETORNO_DIAS} dias">✓ Falei</button>`)).join('')}</div>` : '';
+  const mais = (aEnviar.length > MAX || retornar.length > MAX) ? `<div style="margin-top:6px;"><a href="#" onclick="navigateTo('orcamentos');return false;">Ver todos em Orçamentos →</a></div>` : '';
+  const blocoBackup = precisaBackup ? `<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line, #eee);">
+      <span style="flex:1 1 220px;">💾 <b>Cópia de segurança</b> — ${diasBackup === null ? 'ainda não foi feita nenhuma' : `a última foi há ${diasBackup} dias`}. Fica um arquivo no computador, além da nuvem.</span>
+      <button class="btn btn-sm btn-primary" onclick="exportarBackup(); hojeRedesenhar();">💾 Baixar agora</button></div>` : '';
+  return `<div class="card" id="hoje-orcamentos" style="border-left:4px solid #C98A2C;">
+      <h3 style="margin-bottom:2px;">📅 Hoje</h3>
+      ${blocoEnviar}${blocoRetornar}${mais}${blocoBackup}
+    </div>`;
 }
 /* atualiza as contagens na tela a cada 20 s, sem redesenhar a lista */
 setInterval(()=>{
@@ -21591,16 +21867,21 @@ function renderListaOrcamentos(){
           : '<span style="color:var(--ink-faint);">—</span>')))))
       /* a data de envio fica à vista mesmo quando a linha já fala da entrega ou da venda */
       + (o.escolar && o.enviadoEm && (notaCancelada || jaConvertido || statusEntrega!=='nenhum')
-          ? `<div class="help-text" style="margin:0;color:var(--positive);">✓ Enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}</div>` : '');
+          ? `<div class="help-text" style="margin:0;color:var(--positive);">✓ Enviado ${escapeHtml(orcDataHoraCurta(o.enviadoEm))}</div>` : '')
+      /* 01/12/2026: 3 dias sem resposta → lembrar de retornar o contato */
+      + (sit==='aguardando' && orcDiasSemRetorno(o) >= ORC_RETORNO_DIAS
+          ? `<div style="margin-top:3px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><span style="color:#8A5A10;font-weight:600;font-size:12.5px;">🔔 Retornar (${orcDiasSemRetorno(o)} dias)</span>
+             <button class="btn btn-sm" style="padding:1px 8px;font-size:11.5px;line-height:1.5;" onclick="orcFaleiComCliente('${o.id}')" title="Já falei com o cliente — lembra de novo daqui a ${ORC_RETORNO_DIAS} dias">✓ Falei</button></div>` : '');
     const corVend = orcCorVendedor(o.vendedor);
 
     return `
       <tr style="${corVend ? `box-shadow:inset 4px 0 0 ${corVend};` : ''}">
-        <td style="white-space:nowrap;">${(o.prazoEnvio && (sit==='aguardando' || sit==='a_enviar'))
-              ? `<span class="orc-sino" role="button" tabindex="0" onclick="orcAbrirObservacoes('${o.id}')" title="Prazo de envio ${escapeAttr(orcDataHoraCurta(o.prazoEnvio))} — lembrar de falar com a escola. Clique pra ver contatos e anotações." style="cursor:pointer;">🔔</span> ` : ''}${o.numero!=null ? '#'+escapeHtml(String(o.numero)) : '—'}${o.anotacoes ? ' <span title="Tem anotação" style="font-size:12px;">🗒️</span>' : ''}</td>
+        <td style="white-space:nowrap;">${(sit==='aguardando' && orcDiasSemRetorno(o) >= ORC_RETORNO_DIAS)
+              /* 01/12/2026: "o sino só depois que enviar — daqui a 3 dias" (não no que ainda vai ser enviado) */
+              ? `<span class="orc-sino" role="button" tabindex="0" onclick="orcAbrirObservacoes('${o.id}')" title="Enviado há ${orcDiasSemRetorno(o)} dias sem resposta — retornar o contato. Clique pra ver contatos e anotações." style="cursor:pointer;">🔔</span> ` : ''}${o.numero!=null ? '#'+escapeHtml(String(o.numero)) : '—'}${o.anotacoes ? ' <span title="Tem anotação" style="font-size:12px;">🗒️</span>' : ''}</td>
         <td>${fmtDate(o.data)}</td>
         <td class="orc-cli" title="${escapeAttr(cliente?cliente.nome:'')}">${escapeHtml(cliente?cliente.nome:'(cliente removido)')}</td>
-        <td>${o.vendedor ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${corVend||'#888'};">${escapeHtml(o.vendedor)}</span>` : '<span style="color:var(--ink-faint);">—</span>'}</td>
+        <td>${o.vendedor ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${corVend||'#888'};">${escapeHtml(o.vendedor)}</span>` : '<span style="color:var(--ink-faint);">—</span>'}${o.vendedorAjuda ? `<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;" title="Comissão dividida meio a meio">🤝 ${escapeHtml(o.vendedorAjuda)}</div>` : ''}</td>
         <td class="num">${fmtMoney(c.bruto)}</td>
         <td class="centro">${celulaStatus}</td>
         ${mostraQuandoSai ? `<td>
@@ -21817,26 +22098,61 @@ function orcDesenharAbas(){
   /* 01/12/2026: "selecionando o Geraldo, os cartões de cima mostram só os
      dele; em Todos, o contexto todo" + "vendas concluídas do dia" */
   const doVend = o=>!orcFiltroVendedor || String(o.vendedor||'').trim().toUpperCase() === orcFiltroVendedor;
-  const aguardando = orcDaAba('aguardando').filter(doMes).filter(doVend);
-  const aprovados  = orcDaAba('aprovados').filter(doMes).filter(doVend);
-  const entrega    = orcDaAba('entrega').filter(doMes).filter(doVend);
+  /* 01/12/2026: "aguardando o cliente tem que mostrar tudo, não só os de hoje"
+     — o que está EM ABERTO (aguardando, aprovado, em entrega) conta inteiro,
+     seja de que mês for; só as vendas concluídas contam o mês, e "Vendas de
+     hoje", o dia. */
+  const aguardando = orcDaAba('aguardando').filter(doVend);
+  const aprovados  = orcDaAba('aprovados').filter(doVend);
+  const entrega    = orcDaAba('entrega').filter(doVend);
   const concluidas = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao && orcSituacao(o)==='concluida').filter(doMes).filter(doVend);
   const hojeIso = todayISO();
   const deHoje = concluidas.filter(o=>{ const v = o.vendaGeradaId && (STATE.vendas||[]).find(x=>x.id === o.vendaGeradaId); return String((v && v.data) || o.data || '').slice(0, 10) === hojeIso; });
   const quem = orcFiltroVendedor ? ' · ' + orcFiltroVendedor : '';
   const dados = [
-    { rotulo:`Aguardando o cliente · ${nomeMes}${quem}`, n:aguardando.length, v:fmtMoney(soma(aguardando))+' em jogo', borda:'#C98A2C' },
-    { rotulo:`Aprovados · ${nomeMes}${quem}`,            n:aprovados.length,  v:fmtMoney(soma(aprovados))+' pra faturar', borda:'#2E7D5B' },
-    { rotulo:`Em entrega · ${nomeMes}${quem}`,           n:entrega.length,    v:fmtMoney(soma(entrega))+' a caminho', borda:'#0081A7' },
-    { rotulo:`Vendas concluídas · ${nomeMes}${quem}`,    n:concluidas.length, v:fmtMoney(soma(concluidas))+' no mês', borda:'#1B4B5A' },
-    { rotulo:`Vendas de hoje${quem}`,                    n:deHoje.length,     v:fmtMoney(soma(deHoje))+' hoje', borda:'#639922' }
+    { rotulo:`Aguardando o cliente · em aberto${quem}`,  n:aguardando.length, v:fmtMoney(soma(aguardando))+' em jogo', borda:'#C98A2C', lista:aguardando },
+    { rotulo:`Aprovados · em aberto${quem}`,             n:aprovados.length,  v:fmtMoney(soma(aprovados))+' pra faturar', borda:'#2E7D5B', lista:aprovados },
+    { rotulo:`Em entrega · agora${quem}`,                n:entrega.length,    v:fmtMoney(soma(entrega))+' a caminho', borda:'#0081A7', lista:entrega },
+    { rotulo:`Vendas concluídas · ${nomeMes}${quem}`,    n:concluidas.length, v:fmtMoney(soma(concluidas))+' no mês', borda:'#1B4B5A', lista:concluidas },
+    { rotulo:`Vendas de hoje${quem}`,                    n:deHoje.length,     v:fmtMoney(soma(deHoje))+' hoje', borda:'#639922', lista:deHoje }
   ];
-  cartoes.innerHTML = dados.map(d=>`
-    <div class="orc-cartao" style="border-left:4px solid ${d.borda};">
+  /* 01/12/2026: "clicando no cartão, ver quais são — quem é, qual foi a venda" */
+  ORC_CARTOES_LISTAS = dados.map(d=>({ rotulo: d.rotulo, ids: d.lista.map(o=>o.id), borda: d.borda }));
+  cartoes.innerHTML = dados.map((d, i)=>`
+    <div class="orc-cartao" role="button" tabindex="0" onclick="orcCartaoAbrir(${i})" title="Clique pra ver quais são" style="border-left:4px solid ${d.borda};cursor:pointer;">
       <div class="rot">${d.rotulo}</div>
       <div class="num">${d.n}</div>
-      <div class="sub">${d.v}</div>
+      <div class="sub">${d.v} <span style="opacity:.7;">· ver ›</span></div>
     </div>`).join('');
+}
+let ORC_CARTOES_LISTAS = [];
+function orcCartaoAbrir(i){
+  const c = ORC_CARTOES_LISTAS[i]; if(!c) return;
+  const lista = c.ids.map(id=>(STATE.orcamentos||[]).find(o=>o.id === id)).filter(Boolean);
+  document.getElementById('modal-orc-cartao')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'modal-orc-cartao';
+  const dataDe = o=>{ const v = o.vendaGeradaId && (STATE.vendas||[]).find(x=>x.id === o.vendaGeradaId); return String((v && v.data) || o.data || ''); };
+  let total = 0;
+  const linhas = lista.sort((a,b)=>dataDe(b).localeCompare(dataDe(a))).map(o=>{
+    const cli = (STATE.clientes||[]).find(x=>x.id === o.clienteId);
+    const v = calcularVenda(o).bruto; total += v;
+    return `<tr><td>#${escapeHtml(String(o.numero||''))}</td><td>${fmtDate(dataDe(o).slice(0,10))}</td>
+      <td>${escapeHtml(cli ? cli.nome : '(cliente removido)')}</td>
+      <td>${o.vendedor ? `<span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:${orcCorVendedor(o.vendedor)||'#888'};">${escapeHtml(o.vendedor)}</span>` : '—'}${o.vendedorAjuda ? ` <small>🤝 ${escapeHtml(o.vendedorAjuda)}</small>` : ''}</td>
+      <td class="num">${fmtMoney(v)}</td>
+      <td><button class="btn btn-sm" onclick="document.getElementById('modal-orc-cartao').remove(); verDetalheOrcamento('${o.id}')">📋 Itens</button></td></tr>`;
+  }).join('');
+  m.innerHTML = `<div class="modal-box" style="max-width:min(820px,96vw);">
+      <h3 style="margin-top:0;border-left:4px solid ${c.borda};padding-left:8px;">${escapeHtml(c.rotulo)} — ${lista.length}</h3>
+      <div class="table-wrap" style="max-height:60vh;overflow:auto;"><table class="data-table">
+        <thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Vendedor</th><th class="num">Valor</th><th></th></tr></thead>
+        <tbody>${linhas || '<tr><td colspan="6" style="text-align:center;color:var(--ink-faint);padding:16px;">Nenhum.</td></tr>'}</tbody>
+        ${lista.length ? `<tfoot><tr><td colspan="4"><b>Total</b></td><td class="num"><b>${fmtMoney(total)}</b></td><td></td></tr></tfoot>` : ''}
+      </table></div>
+      <div class="modal-actions"><button class="btn" onclick="document.getElementById('modal-orc-cartao').remove()">Fechar</button></div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener('click', ev=>{ if(ev.target === m) m.remove(); });
 }
 
 // Copia um orçamento existente (cliente, itens, condições) como ponto de
@@ -31865,6 +32181,7 @@ function renderRepasses(){
   const pagadoresUsados = [...new Set(linhasAll.map(l=>l.pagadorId))].map(id=>STATE.pagadores.find(p=>p.id===id)).filter(Boolean);
 
   box.innerHTML = `
+    <div class="card" id="rp-kpi-filtro" style="padding:10px 14px;margin-bottom:10px;"></div>
     <div class="kpi-row" id="rp-kpis"></div>
 
     <div class="card">
@@ -32031,10 +32348,49 @@ function renderRepasses(){
 // KPIs do topo — recalcula do zero toda vez que é chamada, para refletir
 // imediatamente qualquer desconto, abatimento ou pagamento recém-lançado
 // (antes só era calculado uma vez, ao entrar na tela).
+/* 01/12/2026: "o valor bruto vendido tem que ser do que eu decidir — filtrar
+   a primeira, a segunda, a terceira quinzena, ou o mês; podendo filtrar
+   mais de uma quinzena". Os 4 cartões seguem esta escolha (vazio = tudo).
+   A chave da quinzena é o vencimento dela (dia 15 ou o último dia do mês). */
+let repasseKpiQuinzenas = [];
+function repasseKpiEscolher(acao, chave){
+  const hoje = todayISO(), mes = hoje.slice(0,7);
+  const mesPassado = addMonths(mes + '-01', -1).slice(0,7);
+  const todas = [...new Set(getLinhasRepasse().map(l=>l.vencimento))];
+  if(acao === 'tudo') repasseKpiQuinzenas = [];
+  else if(acao === 'mes') repasseKpiQuinzenas = todas.filter(k=>k.slice(0,7) === mes);
+  else if(acao === 'mes-passado') repasseKpiQuinzenas = todas.filter(k=>k.slice(0,7) === mesPassado);
+  else if(acao === 'q'){
+    const i = repasseKpiQuinzenas.indexOf(chave);
+    if(i >= 0) repasseKpiQuinzenas.splice(i, 1); else repasseKpiQuinzenas.push(chave);
+  }
+  renderKpisRepasses();
+}
+function renderFiltroKpiRepasse(){
+  const box = document.getElementById('rp-kpi-filtro'); if(!box) return;
+  const todas = [...new Set(getLinhasRepasse().map(l=>l.vencimento))].sort().reverse().slice(0, 12);
+  const sel = new Set(repasseKpiQuinzenas);
+  const chip = (rot, on, onclick, titulo)=>`<button type="button" onclick="${onclick}" title="${escapeAttr(titulo||'')}" style="padding:5px 10px;border-radius:999px;font:inherit;font-size:12.5px;cursor:pointer;
+      border:1px solid ${on ? 'var(--primary)' : 'var(--line, #ccc)'};background:${on ? 'var(--primary)' : 'transparent'};color:${on ? '#fff' : 'inherit'};font-weight:${on ? 700 : 500};">${rot}</button>`;
+  const mes = todayISO().slice(0,7);
+  const ehMes = sel.size && todas.filter(k=>k.slice(0,7) === mes).every(k=>sel.has(k)) && [...sel].every(k=>k.slice(0,7) === mes);
+  box.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <b style="margin-right:4px;">Números de cima:</b>
+      ${chip('Tudo', !sel.size, "repasseKpiEscolher('tudo')")}
+      ${chip('Este mês', ehMes, "repasseKpiEscolher('mes')")}
+      ${chip('Mês passado', false, "repasseKpiEscolher('mes-passado')")}
+      <span style="opacity:.5;margin:0 2px;">|</span>
+      ${todas.map(k=>chip(escapeHtml(rotuloQuinzena(k)), sel.has(k), `repasseKpiEscolher('q','${k}')`, 'Clique pra somar ou tirar esta quinzena')).join('')}
+    </div>
+    <div class="help-text" style="margin:6px 0 0;">${sel.size ? 'Somando: ' + escapeHtml([...sel].sort().map(rotuloQuinzena).join(' + ')) : 'Somando todas as vendas com pagador.'} Dá pra marcar mais de uma quinzena.</div>`;
+}
 function renderKpisRepasses(){
   const kpiBox = document.getElementById('rp-kpis');
   if(!kpiBox) return;
-  const linhasAll = getLinhasRepasse();
+  renderFiltroKpiRepasse();
+  const filtroQ = new Set(repasseKpiQuinzenas);
+  const naEscolha = k=>!filtroQ.size || filtroQ.has(k);
+  const linhasAll = getLinhasRepasse().filter(l=>naEscolha(l.vencimento));
   const totalBruto = linhasAll.reduce((s,l)=>s+l.valorBruto,0);
   const totalComDesconto = linhasAll.reduce((s,l)=>s+l.valorComDesconto,0);
   /* 01/12/2026: "fala que está pendente 39 mil, só que não está — tenho 2
@@ -32044,6 +32400,7 @@ function renderKpisRepasses(){
   const hojeRp = todayISO();
   let vencidoRp = 0, aVencerRp = 0;
   getQuinzenasRepasse().forEach(q=>{
+    if(!naEscolha(q.vencimento)) return;
     const s = Math.max(0, q.saldoPendente);
     if(s <= 0.005) return;
     if(q.vencimento < hojeRp) vencidoRp += s; else aVencerRp += s;
@@ -32051,7 +32408,8 @@ function renderKpisRepasses(){
   const totalPendente = vencidoRp + aVencerRp;
   const totalLucroFinal = linhasAll.reduce((s,l)=>s+l.lucroFinal,0);
   kpiBox.innerHTML = `
-    <div class="kpi-card"><div class="kpi-label">Valor Bruto Vendido</div><div class="kpi-value">${fmtMoney(totalBruto)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Valor Bruto Vendido</div><div class="kpi-value">${fmtMoney(totalBruto)}</div>
+      <div class="help-text" style="margin:2px 0 0;">${filtroQ.size ? escapeHtml([...filtroQ].sort().map(rotuloQuinzena).join(' + ')) : 'tudo'} · ${linhasAll.length} venda${linhasAll.length === 1 ? '' : 's'}</div></div>
     <div class="kpi-card"><div class="kpi-label">Valor a Receber (c/ desconto)</div><div class="kpi-value">${fmtMoney(totalComDesconto)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Ainda a Receber</div><div class="kpi-value negative">${fmtMoney(totalPendente)}</div>
       <div class="help-text" style="margin:2px 0 0;">vencido ${fmtMoney(vencidoRp)} · a vencer ${fmtMoney(aVencerRp)}</div></div>
@@ -49415,6 +49773,7 @@ function renderDashboard(){
 
   box.innerHTML = `
     ${renderResumoBomDia(linhasMes, totalBrutoMes)}
+    ${typeof renderHojeOrcamentos === 'function' ? renderHojeOrcamentos() : ''}
     <div class="kpi-row dash-kpi-row">
       <div class="kpi-card acc-blue">
         <div class="kpi-icon">💰</div>
@@ -69716,7 +70075,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '01/12/2026 17:48';
+const SISTEMA_VERSAO = '01/12/2026 18:42';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
