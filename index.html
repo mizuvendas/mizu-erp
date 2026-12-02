@@ -5302,10 +5302,22 @@ function vvVerItens(tipo, id){
   else verDetalheOrcamento(id);
 }
 /* a lista de baixo (e do PDF): mais novo primeiro; "Só vendas concluídas" deixa só as vendas */
+/* 02/12/2026: filtro da lista por situação ("só as vendas concluídas, ou as aguardando...") */
 function vvListaDetalhe(regs){
   let l = regs.slice();
-  if(VV_FILTRO.soConcluidas) l = l.filter(r=>r.sit === 'concluida' || (r.sit === 'ajuda' && r.sitOrc === 'concluida'));
+  const s = VV_FILTRO.sit || (VV_FILTRO.soConcluidas ? 'concluida' : '');
+  if(s) l = l.filter(r=>r.sit === s || (r.sit === 'ajuda' && r.sitOrc === s));
   return l.sort((a,b)=>b.data.localeCompare(a.data));
+}
+/* nº da nota fiscal autorizada da venda/orçamento ('' se não tem) */
+function vvNumeroNota(r){
+  const nfs = STATE.notasFiscais || [];
+  let n = null;
+  if(r.tipo === 'orc'){
+    n = nfs.find(x=>x.orcamentoId === r.id && x.status === 'autorizada');
+    if(!n){ const o = (STATE.orcamentos||[]).find(x=>x.id === r.id); if(o && o.vendaGeradaId) n = nfs.find(x=>x.vendaId === o.vendaGeradaId && x.status === 'autorizada'); }
+  }else n = nfs.find(x=>x.vendaId === r.id && x.status === 'autorizada');
+  return n && n.numero != null ? String(n.numero) : '';
 }
 /* "tudo eles recebem 2%" — escolar e licitação também (o % de dentro deles é só a conta do preço) */
 function vvPctComissao(o){
@@ -5353,9 +5365,7 @@ function renderVendasVendedor(){
         <div class="field" style="margin:0;${VV_FILTRO.periodo==='custom'?'':'display:none;'}" id="vv-datas"><label>De / até</label>
           <div style="display:flex;gap:6px;"><input type="date" id="vv-ini" value="${escapeAttr(VV_FILTRO.ini)}"><input type="date" id="vv-fim" value="${escapeAttr(VV_FILTRO.fim)}"></div></div>
         <div class="help-text" style="margin:0 0 8px;">${escapeHtml(per.rot)}${VV_FILTRO.vendedor ? ' · ' + escapeHtml(VV_FILTRO.vendedor) : ' · todos os vendedores'}</div>
-        <label style="display:flex;align-items:center;gap:6px;margin:0 0 8px;cursor:pointer;font-size:13px;white-space:nowrap;">
-          <input type="checkbox" id="vv-so-concluidas" ${VV_FILTRO.soConcluidas ? 'checked' : ''}> Só vendas concluídas</label>
-        <button type="button" class="btn btn-sm" id="vv-pdf" style="margin:0 0 6px auto;">📄 PDF</button>
+        <button type="button" class="btn btn-sm vv-pdf" style="margin:0 0 6px auto;" title="Relatório das vendas concluídas, com o gráfico mês a mês">📄 PDF</button>
       </div>
     </div>
     <div class="kpi-row">
@@ -5388,26 +5398,38 @@ function renderVendasVendedor(){
       </table></div>
       ${sugSouDono() ? `<p class="help-text" style="margin:8px 0 0;">🤝 Orçamento com ajuda: a comissão é dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento. Só você vê o 🤝 — marque ou tire no botão 🤝 da lista de baixo.</p>` : ''}
     </div>
-    ${(VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<div class="card"><h3>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')} <span class="hint">${escapeHtml(per.rot)} · clique no cliente pra ver o que foi vendido · 🚫 tira do relatório (lançado errado / repetido)</span></h3>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th>${VV_FILTRO.vendedor ? '' : '<th>Vendedor</th>'}<th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th><th></th></tr></thead><tbody>
+    ${(()=>{ const sAt = VV_FILTRO.sit || (VV_FILTRO.soConcluidas ? 'concluida' : '');
+      const cont = s=>regs.filter(r=>r.sit === s).length;
+      const chip = (v, rot, cor)=>{ const on = sAt === v;
+        return `<button type="button" class="vv-sit" data-s="${v}" style="padding:5px 11px;border-radius:999px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;border:1.5px solid ${cor};background:${on ? cor : 'transparent'};color:${on ? '#fff' : cor};">${rot}${v ? ` (${cont(v)})` : ''}</button>`; };
+      return `<div class="card"><h3>${sAt ? escapeHtml((VV_SITS.find(x=>x[0] === sAt) || [,''])[1]) : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')} <span class="hint">${escapeHtml(per.rot)} · clique no cliente pra ver o que foi vendido${sugSouDono() ? ' · 🚫 tira do relatório (lançado errado / repetido)' : ''}</span></h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        ${chip('', 'Todos', '#555')}${VV_SITS.map(([s, r, c])=>chip(s, r, c)).join('')}
+      </div>`; })()}
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Data</th><th>Orçamento</th><th>Nota</th><th>Cliente</th>${VV_FILTRO.vendedor ? '' : '<th>Vendedor</th>'}<th>Situação</th><th class="num">Valor</th><th class="num">Comissão</th><th></th></tr></thead><tbody>
       ${vvListaDetalhe(regs).map(r=>{
         const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
         const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
         const rotSit = s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit;
         const nota = !sugSouDono() ? '' : r.sit === 'ajuda' ? `<div class="help-text" style="margin:0;">🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</div>`
                    : (r.ajuda ? `<div class="help-text" style="margin:0;">🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</div>` : '');
+        const nf = vvNumeroNota(r);
         return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : (r.tipo === 'venda' ? 'venda' : '—')}</td>
-          <td><a href="#" onclick="vvVerItens('${r.tipo}','${r.id}');return false;" title="Ver o que foi vendido">${escapeHtml(cli ? cli.nome : '—')}</a>${nota}</td>
+          <td>${nf ? `<b>${escapeHtml(nf)}</b>` : '<span style="color:var(--ink-faint);">—</span>'}</td>
+          <td><span role="button" tabindex="0" style="cursor:pointer;" onclick="vvVerItens('${r.tipo}','${r.id}')" title="Ver o que foi vendido">${escapeHtml(cli ? cli.nome : '—')}</span>${nota}</td>
           ${VV_FILTRO.vendedor ? '' : `<td><span style="display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;color:#fff;background:${orcCorVendedor(r.vendedor)||'#888'};">${escapeHtml(r.vendedor)}</span></td>`}
           <td><span style="color:${s ? s[2] : 'inherit'};font-weight:600;">${escapeHtml(rotSit)}</span></td>
           <td class="num">${r.sit === 'ajuda' ? `<span style="color:var(--ink-faint);">${fmtMoney(r.valorOrc)}</span>` : fmtMoney(r.valor)}</td><td class="num">${r.comissao ? fmtMoney(r.comissao) + (r.comissaoCheia && r.comissaoCheia !== r.comissao ? `<div class="help-text" style="margin:0;">de ${fmtMoney(r.comissaoCheia)}</div>` : '') : '—'}</td>
           <td style="white-space:nowrap;"><button class="btn btn-sm" style="padding:1px 7px;" onclick="vvVerItens('${r.tipo}','${r.id}')" title="Ver o que foi vendido">📋</button>
             ${r.sit === 'ajuda' || !sugSouDono() ? '' : `<button class="btn btn-sm" style="padding:1px 7px;${r.ajuda ? 'background:#EFE7FB;' : ''}" onclick="vvEscolherAjuda('${r.tipo}','${r.id}')" title="${r.ajuda ? 'Teve ajuda de ' + escapeAttr(r.ajuda) + ' — clique pra mudar' : 'Marcar que teve ajuda de outro vendedor (comissão meio a meio)'}">🤝</button>
               <button class="btn btn-sm" style="padding:1px 7px;" onclick="vvNaoContar('${r.tipo}','${r.id}',true)" title="Não contar no relatório (lançado errado / repetido)">🚫</button>`}</td></tr>`;
-      }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
+      }).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--ink-faint);">Nada neste período.</td></tr>'}
       ${(()=>{ const vl = vvListaDetalhe(regs).filter(r=>r.sit !== 'ajuda'); const tv = vl.reduce((s,r)=>s + r.valor, 0), tc = vvListaDetalhe(regs).reduce((s,r)=>s + r.comissao, 0);
-        return vl.length ? `<tr style="font-weight:700;"><td colspan="${VV_FILTRO.vendedor ? 4 : 5}">Total (${vl.length})</td><td class="num">${fmtMoney(tv)}</td><td class="num">${fmtMoney(tc)}</td><td></td></tr>` : ''; })()}
-      </tbody></table></div></div>` : ''}
+        return vl.length ? `<tr style="font-weight:700;"><td colspan="${VV_FILTRO.vendedor ? 5 : 6}">Total (${vl.length})</td><td class="num">${fmtMoney(tv)}</td><td class="num">${fmtMoney(tc)}</td><td></td></tr>` : ''; })()}
+      </tbody></table></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+        <button type="button" class="btn btn-primary vv-pdf" title="Relatório das vendas concluídas, com o gráfico mês a mês">📄 Gerar PDF das vendas concluídas</button></div>
+    </div>
     ${vendCadHtml()}
     ${ignorados.length && sugSouDono() ? `<div class="card"><h3>🚫 Fora do relatório <span class="hint">marcados como errado / repetido — não entram em nenhuma conta</span></h3>
       ${ignorados.map(g=>{ const cli = (STATE.clientes||[]).find(c=>c.id === g.clienteId);
@@ -5415,9 +5437,9 @@ function renderVendasVendedor(){
           <button class="btn btn-sm" onclick="vvVerItens('${g.tipo}','${g.id}')">📋</button>
           <button class="btn btn-sm" onclick="vvNaoContar('${g.tipo}','${g.id}',false)">↩ Voltar a contar</button></div>`; }).join('')}</div>` : ''}`;
   box.querySelectorAll('.vv-vend').forEach(bt=>bt.onclick = ()=>{ VV_FILTRO.vendedor = bt.dataset.v; renderVendasVendedor(); });
-  box.querySelector('#vv-so-concluidas').onchange = e=>{ VV_FILTRO.soConcluidas = e.target.checked; renderVendasVendedor(); };
+  box.querySelectorAll('.vv-sit').forEach(bt=>bt.onclick = ()=>{ VV_FILTRO.sit = bt.dataset.s; VV_FILTRO.soConcluidas = false; renderVendasVendedor(); });
   box.querySelector('#vv-periodo').onchange = e=>{ VV_FILTRO.periodo = e.target.value; renderVendasVendedor(); };
-  box.querySelector('#vv-pdf').onclick = ()=>vvPdf(res, regs, per, tot, conv);
+  box.querySelectorAll('.vv-pdf').forEach(bt=>bt.onclick = ()=>vvPdf(res, regs, per, tot, conv));
   ['vv-ini','vv-fim'].forEach(id=>{ const el = box.querySelector('#' + id); if(el) el.onchange = ()=>{ VV_FILTRO[id === 'vv-ini' ? 'ini' : 'fim'] = el.value; renderVendasVendedor(); }; });
 
   /* gráficos (o seletor de tipo — pizza, barras, linha — vem do criarGraficoSeguro) */
@@ -5442,45 +5464,115 @@ function renderVendasVendedor(){
 }
 /* 01/12/2026: "o relatório de vendedor apenas em PDF" — a mesma conta da tela,
    numa folha limpa (Salvar como PDF na janela de impressão) */
-function vvPdf(res, regs, per, tot, conv){
+/* 02/12/2026: "no relatório quero só as vendas concluídas, as recusadas não;
+   mais profissional, colorido, e o gráfico mês a mês de venda concluída —
+   pro funcionário ver a folha e ver onde precisa melhorar". */
+function vvSvgBarras(meses, series){
+  const W = 720, H = 250, mE = 62, mD = 10, mT = 22, mB = 34;
+  const larg = W - mE - mD, alt = H - mT - mB;
+  const max = Math.max(1, ...series.flatMap(s=>s.valores));
+  const passo = Math.pow(10, Math.floor(Math.log10(max))); const topo = Math.ceil(max / passo) * passo;
+  const y = v=>mT + alt - (v / topo) * alt;
+  const grupo = larg / meses.length, nS = series.length;
+  const barra = Math.min(34, (grupo * 0.72) / nS);
+  const curto = v=>v >= 1000 ? (v/1000).toLocaleString('pt-BR', { maximumFractionDigits: v >= 10000 ? 0 : 1 }) + ' mil' : Math.round(v).toLocaleString('pt-BR');
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" style="font-family:Arial,sans-serif;">`;
+  for(let i = 0; i <= 4; i++){ const v = topo * i / 4, yy = y(v);
+    svg += `<line x1="${mE}" x2="${W - mD}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/><text x="${mE - 6}" y="${yy + 4}" font-size="10" text-anchor="end" fill="#6b7280">${curto(v)}</text>`; }
+  meses.forEach((mm, i)=>{
+    const x0 = mE + i * grupo + (grupo - barra * nS) / 2;
+    series.forEach((s, k)=>{ const v = s.valores[i] || 0, yy = y(v), x = x0 + k * barra;
+      svg += `<rect x="${x}" y="${yy}" width="${barra - 2}" height="${mT + alt - yy}" rx="3" fill="${s.cor}"/>`;
+      if(nS === 1 && v > 0) svg += `<text x="${x + (barra - 2) / 2}" y="${yy - 4}" font-size="9.5" text-anchor="middle" fill="#374151" font-weight="700">${curto(v)}</text>`; });
+    svg += `<text x="${mE + i * grupo + grupo / 2}" y="${H - 14}" font-size="10.5" text-anchor="middle" fill="#374151">${escapeHtml(mm.rot)}</text>`;
+  });
+  if(nS === 1){
+    const vals = series[0].valores.filter(v=>v > 0);
+    if(vals.length){ const med = vals.reduce((a,b)=>a + b, 0) / vals.length, yy = y(med);
+      svg += `<line x1="${mE}" x2="${W - mD}" y1="${yy}" y2="${yy}" stroke="#C98A2C" stroke-width="1.5" stroke-dasharray="6 4"/>
+        <rect x="${mE + 4}" y="${yy - 15}" width="80" height="13" rx="3" fill="#fff" opacity=".9"/>
+        <text x="${mE + 7}" y="${yy - 5}" font-size="10" text-anchor="start" fill="#8A5A10" font-weight="700">média ${curto(med)}</text>`; }
+  }
+  return svg + '</svg>';
+}
+function vvPdf(res, regs, per){
   const j = window.open('', '_blank');
   if(!j){ showToast('O navegador bloqueou a janela do PDF — libere pop-ups pra este site.', 'error'); return; }
   const m = v=>escapeHtml(fmtMoney(v || 0));
-  const linhas = res.map(p=>{
-    const dec = (p.n.concluida||0) + (p.n.recusado||0);
-    return `<tr><td><b>${escapeHtml(p.vendedor)}</b></td><td>${m(p.v.aguardando)}</td><td>${m(p.v.aprovado)}</td><td>${m(p.v.entrega)}</td><td>${m(p.v.recusado)}</td>
-      <td>${m(p.v.concluida)} <small>(${p.n.concluida||0})</small></td><td>${dec ? Math.round(100*(p.n.concluida||0)/dec) + '%' : '—'}</td>
-      <td><b>${m(p.comissao)}</b>${(p.ajudas||p.divididas) && sugSouDono() ? `<br><small>🤝 ${[p.divididas ? p.divididas + ' dividida(s)' : '', p.ajudas ? 'ajudou em ' + p.ajudas : ''].filter(Boolean).join(' · ')}</small>` : ''}</td></tr>`;
-  }).join('') || '<tr><td colspan="8">Nada neste período.</td></tr>';
-  const detalhe = (VV_FILTRO.vendedor || VV_FILTRO.soConcluidas) ? `<h2>${VV_FILTRO.soConcluidas ? 'Vendas concluídas' : 'Orçamentos e vendas'} de ${escapeHtml(VV_FILTRO.vendedor || 'todos os vendedores')}</h2>
-    <table><thead><tr><th>Data</th><th>Nº</th><th>Cliente</th><th>Situação</th><th>Valor</th><th>Comissão</th></tr></thead><tbody>
-    ${vvListaDetalhe(regs).map(r=>{
-      const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
-      const s = VV_SITS.find(x=>x[0] === (r.sit === 'ajuda' ? r.sitOrc : r.sit));
-      const nota = !sugSouDono() ? '' : r.sit === 'ajuda' ? `<br><small>🤝 ajudou ${escapeHtml(r.ajudou)} — metade da comissão</small>` : (r.ajuda ? `<br><small>🤝 com ajuda de ${escapeHtml(r.ajuda)} — comissão dividida</small>` : '');
-      return `<tr><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : 'venda'}</td><td>${escapeHtml(cli ? cli.nome : '—')}${VV_FILTRO.vendedor ? '' : ` <small>(${escapeHtml(r.vendedor)})</small>`}${nota}</td>
-        <td>${escapeHtml(s ? s[1].replace('Vendas concluídas','Venda concluída') : r.sit)}</td><td>${m(r.sit === 'ajuda' ? r.valorOrc : r.valor)}</td><td>${r.comissao ? m(r.comissao) : '—'}</td></tr>`;
-    }).join('')}
-    ${(()=>{ const l = vvListaDetalhe(regs); const vl = l.filter(r=>r.sit !== 'ajuda');
-      return `<tr><td colspan="4"><b>Total (${vl.length})</b></td><td><b>${m(vl.reduce((s,r)=>s + r.valor, 0))}</b></td><td><b>${m(l.reduce((s,r)=>s + r.comissao, 0))}</b></td></tr>`; })()}
-    </tbody></table>` : '';
-  j.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Vendas por vendedor - ${escapeHtml(per.rot)}</title>
-    <style>body{font-family:Arial,sans-serif;font-size:12px;color:#222;margin:24px;}h1{font-size:18px;margin:0 0 4px;}h2{font-size:14px;margin:18px 0 6px;}
-    .sub{color:#666;margin-bottom:12px;}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}.k{border:1px solid #ccc;border-radius:6px;padding:6px 10px;}
-    .k b{display:block;font-size:14px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #ccc;padding:4px 6px;text-align:left;vertical-align:top;}
-    th{background:#f2f2f2;}small{color:#666;}@media print{button{display:none;}}</style></head><body>
-    <h1>Vendas por vendedor</h1>
-    <div class="sub">${escapeHtml(per.rot)} · ${VV_FILTRO.vendedor ? escapeHtml(VV_FILTRO.vendedor) : 'todos os vendedores'} · emitido em ${escapeHtml(new Date().toLocaleString('pt-BR'))}</div>
+  const quem = VV_FILTRO.vendedor;
+  const corQuem = quem ? (orcCorVendedor(quem) || '#1B4B5A') : '#1B4B5A';
+  /* só vendas concluídas (e a participação em venda de outro, que também dá comissão) */
+  const vendas = regs.filter(r=>r.sit === 'concluida' || (r.sit === 'ajuda' && r.sitOrc === 'concluida'))
+    .sort((a,b)=>a.data.localeCompare(b.data));
+  const proprias = vendas.filter(r=>r.sit === 'concluida');
+  const totV = proprias.reduce((s,r)=>s + r.valor, 0), totC = vendas.reduce((s,r)=>s + r.comissao, 0);
+  const ticket = proprias.length ? totV / proprias.length : 0;
+  /* gráfico: 12 meses até o fim do período escolhido */
+  const fimRef = (per.fim && per.fim < '9999') ? per.fim : todayISO();
+  const base = new Date(fimRef.slice(0,7) + '-15T12:00:00');
+  const meses = [];
+  for(let i = 11; i >= 0; i--){ const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+    meses.push({ k: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`, rot: d.toLocaleDateString('pt-BR', { month:'short' }).replace('.', '') + '/' + String(d.getFullYear()).slice(2) }); }
+  const todos = vvRegistros().filter(r=>r.sit === 'concluida');
+  const nomesSerie = quem ? [quem] : getVendedoresUnicos().map(n=>vvNome(n));
+  const series = nomesSerie.map(n=>({ nome:n, cor: orcCorVendedor(n) || '#888',
+    valores: meses.map(mm=>Math.round(todos.filter(r=>r.vendedor === n && r.data.slice(0,7) === mm.k).reduce((s,r)=>s + r.valor, 0) * 100) / 100) }));
+  const totMeses = series.map(s=>s.valores.reduce((a,b)=>a + b, 0));
+  /* tabela por vendedor (quando é de todos) */
+  const porVend = quem ? '' : `<h2>Por vendedor</h2><table class="t"><thead><tr><th>Vendedor</th><th class="n">Vendas</th><th class="n">Valor vendido</th><th class="n">Ticket médio</th><th class="n">Comissão</th></tr></thead><tbody>
+    ${res.filter(p=>(p.v.concluida||0) > 0 || p.comissao > 0).map(p=>`<tr><td><span class="pill" style="background:${orcCorVendedor(p.vendedor)||'#888'};">${escapeHtml(p.vendedor)}</span></td>
+      <td class="n">${p.n.concluida||0}</td><td class="n"><b>${m(p.v.concluida)}</b></td><td class="n">${p.n.concluida ? m((p.v.concluida||0)/p.n.concluida) : '—'}</td><td class="n">${m(p.comissao)}</td></tr>`).join('') || '<tr><td colspan="5">Nenhuma venda concluída no período.</td></tr>'}
+    </tbody></table>`;
+  const linhasVendas = vendas.map((r, i)=>{
+    const cli = (STATE.clientes||[]).find(c=>c.id === r.clienteId);
+    const part = r.sit === 'ajuda';
+    const nf = vvNumeroNota(r);
+    return `<tr${i % 2 ? ' class="z"' : ''}><td>${fmtDate(r.data)}</td><td>${r.numero != null ? '#' + escapeHtml(String(r.numero)) : '—'}</td><td>${nf ? escapeHtml(nf) : '—'}</td>
+      <td>${escapeHtml(cli ? cli.nome : '—')}${quem ? '' : ` <span class="pill mini" style="background:${orcCorVendedor(r.vendedor)||'#888'};">${escapeHtml(r.vendedor)}</span>`}
+        ${part ? '<div class="obs">participação — comissão dividida</div>' : (r.ajuda ? '<div class="obs">comissão dividida</div>' : '')}</td>
+      <td class="n">${part ? `<span class="cinza">${m(r.valorOrc)}</span>` : m(r.valor)}</td><td class="n">${m(r.comissao)}</td></tr>`;
+  }).join('');
+  j.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Vendas ${escapeHtml(quem || 'por vendedor')} - ${escapeHtml(per.rot)}</title>
+    <style>
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box;}
+      body{font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#1f2937;margin:0;padding:22px 26px;}
+      .topo{background:${corQuem};color:#fff;border-radius:12px;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;}
+      .topo h1{margin:0;font-size:20px;letter-spacing:.3px;}.topo .q{font-size:15px;font-weight:700;margin-top:4px;}
+      .topo .d{text-align:right;font-size:11.5px;opacity:.92;line-height:1.5;}
+      .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0;}
+      .k{border-radius:10px;padding:10px 12px;border:1px solid #e5e7eb;border-top:4px solid ${corQuem};}
+      .k span{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.4px;color:#6b7280;}
+      .k b{display:block;font-size:17px;margin-top:3px;color:#111827;}
+      h2{font-size:13.5px;margin:18px 0 8px;color:${corQuem};border-bottom:2px solid ${corQuem};padding-bottom:4px;}
+      .graf{border:1px solid #e5e7eb;border-radius:10px;padding:10px 10px 4px;}
+      .leg{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;margin:4px 6px 6px;}.leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px;}
+      table.t{width:100%;border-collapse:collapse;}table.t th{background:${corQuem};color:#fff;text-align:left;padding:7px 8px;font-size:11.5px;}
+      table.t td{padding:6px 8px;border-bottom:1px solid #eef0f3;vertical-align:top;}table.t tr.z td{background:#f8fafc;}
+      table.t .n{text-align:right;white-space:nowrap;}table.t tfoot td{font-weight:700;background:#f1f5f9;border-top:2px solid ${corQuem};}
+      .pill{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:700;font-size:11px;}.pill.mini{padding:1px 7px;font-size:10px;}
+      .obs{font-size:10.5px;color:#6b7280;margin-top:2px;}.cinza{color:#9ca3af;}
+      .rod{margin-top:16px;font-size:10.5px;color:#6b7280;display:flex;justify-content:space-between;}
+      @media print{body{padding:10mm 9mm;}@page{size:A4;margin:0;}}
+    </style></head><body>
+    <div class="topo"><div><h1>Relatório de vendas concluídas</h1><div class="q">${escapeHtml(quem || 'Todos os vendedores')}</div></div>
+      <div class="d">Período: <b>${escapeHtml(per.rot)}</b><br>Emitido em ${escapeHtml(new Date().toLocaleString('pt-BR'))}</div></div>
     <div class="kpis">
-      <div class="k">Aguardando<b>${m(tot.v.aguardando)}</b></div><div class="k">Aprovados<b>${m(tot.v.aprovado)}</b></div>
-      <div class="k">Em entrega<b>${m(tot.v.entrega)}</b></div><div class="k">Vendas concluídas<b>${m(tot.v.concluida)}</b></div>
-      <div class="k">Recusados<b>${m(tot.v.recusado)}</b></div><div class="k">Comissão<b>${m(tot.comissao)}</b></div>
-      <div class="k">Conversão<b>${conv == null ? '—' : conv + '%'}</b></div></div>
-    <table><thead><tr><th>Vendedor</th><th>Aguardando</th><th>Aprovados</th><th>Em entrega</th><th>Recusados</th><th>Vendas concluídas</th><th>Conversão</th><th>Comissão</th></tr></thead>
-    <tbody>${linhas}</tbody></table>
-    ${sugSouDono() ? '<p><small>🤝 Orçamento com ajuda: comissão dividida meio a meio (ex.: 2% → 1% pra cada). O valor da venda fica com o vendedor do orçamento.</small></p>' : ''}
-    ${detalhe}
-    <scr` + `ipt>window.onload = () => window.print();</scr` + `ipt></body></html>`);
+      <div class="k"><span>Valor vendido</span><b>${m(totV)}</b></div>
+      <div class="k"><span>Vendas concluídas</span><b>${proprias.length}</b></div>
+      <div class="k"><span>Ticket médio</span><b>${m(ticket)}</b></div>
+      <div class="k"><span>Comissão (${fmtNum(Number(STATE.config.comissaoPct)||0)}%)</span><b>${m(totC)}</b></div>
+    </div>
+    <h2>Vendas concluídas mês a mês — últimos 12 meses</h2>
+    <div class="graf">${quem ? '' : `<div class="leg">${series.map((s, i)=>`<span><i style="background:${s.cor};"></i>${escapeHtml(s.nome)} · ${m(totMeses[i])}</span>`).join('')}</div>`}
+      ${vvSvgBarras(meses, series)}</div>
+    ${porVend}
+    <h2>Vendas concluídas no período</h2>
+    <table class="t"><thead><tr><th>Data</th><th>Orçamento</th><th>Nota</th><th>Cliente</th><th class="n">Valor</th><th class="n">Comissão</th></tr></thead>
+      <tbody>${linhasVendas || '<tr><td colspan="6">Nenhuma venda concluída no período.</td></tr>'}</tbody>
+      ${vendas.length ? `<tfoot><tr><td colspan="4">Total — ${proprias.length} venda${proprias.length === 1 ? '' : 's'}</td><td class="n">${m(totV)}</td><td class="n">${m(totC)}</td></tr></tfoot>` : ''}
+    </table>
+    <div class="rod"><span>Mizu · venda concluída = nota emitida ou entrega/retirada confirmada, pela data da venda</span><span>Comissão de ${fmtNum(Number(STATE.config.comissaoPct)||0)}% sobre o valor vendido</span></div>
+    <scr` + `ipt>window.onload = () => setTimeout(()=>window.print(), 300);</scr` + `ipt></body></html>`);
   j.document.close();
 }
 RENDERERS['vendas-vendedor'] = renderVendasVendedor;
@@ -17144,6 +17236,15 @@ function orcContatosDoCliente(cli){
   if(fone || nome){ if(lista.length) lista[0] = {nome, fone}; else lista.push({nome, fone}); }
   return lista;
 }
+/* link do Instagram: aceita o link inteiro, "instagram.com/x" ou "@x" */
+function instaLink(v){
+  const t = String(v || '').trim();
+  if(!t) return '';
+  if(/^https?:\/\//i.test(t)) return t;
+  if(/instagram\.com/i.test(t)) return 'https://' + t.replace(/^\/+/, '');
+  const u = t.replace(/^@/, '').replace(/[^\w.]/g, '');
+  return u ? 'https://www.instagram.com/' + u + '/' : '';
+}
 function orcAbrirObservacoes(id){
   const o = (STATE.orcamentos||[]).find(x=>x.id === id);
   if(!o) return;
@@ -17167,6 +17268,10 @@ function orcAbrirObservacoes(id){
       <div class="field"><label>✉️ E-mail</label>
         <div style="display:flex;gap:6px;"><input type="email" id="orc-obs-email" inputmode="email" value="${escapeAttr(o.emailEnvio || (cli && cli.email) || '')}" placeholder="email@cliente.com" style="flex:1;min-width:0;">
         <button type="button" class="btn btn-sm" id="orc-obs-copiar" title="Copiar o e-mail">📋</button></div></div>
+      <!-- 02/12/2026: "em observação ter como colocar o link do Instagram" — vai pro cadastro do cliente também -->
+      <div class="field"><label>📷 Instagram</label>
+        <div style="display:flex;gap:6px;"><input type="text" id="orc-obs-insta" value="${escapeAttr((cli && cli.instagram) || o.instagram || '')}" placeholder="link do perfil ou da publicação (ou @usuario)" style="flex:1;min-width:0;">
+        <button type="button" class="btn btn-sm" id="orc-obs-insta-abrir" title="Abrir o Instagram">↗ Abrir</button></div></div>
       <div class="field"><label>📞 Contatos</label>
         <div id="orc-obs-lista">${contatos.map(linha).join('')}</div>
         <button type="button" class="btn btn-sm" id="orc-obs-mais">+ Contato</button></div>
@@ -17174,7 +17279,7 @@ function orcAbrirObservacoes(id){
         <div class="help-text" style="margin:0;white-space:pre-wrap;">${escapeHtml(o.observacoes)}</div></div>` : ''}
       <div class="field"><label>🗒️ Anotações (só pra gente — não saem no PDF)</label>
         <textarea id="orc-obs-anot" rows="4" placeholder="Ex.: liguei dia 02, a diretora pediu pra retornar sexta">${escapeHtml(o.anotacoes || '')}</textarea></div>
-      <p class="help-text" style="margin:0 0 6px;">E-mail e contatos também ficam gravados no cadastro do cliente.</p>
+      <p class="help-text" style="margin:0 0 6px;">E-mail, Instagram e contatos também ficam gravados no cadastro do cliente.</p>
       <div class="modal-actions" style="flex-wrap:wrap;">
         ${cli ? `<button class="btn" id="orc-obs-cadastro" style="margin-right:auto;" title="Abre o cadastro inteiro do cliente (endereço, CNPJ, e-mail...)">✏️ Editar cadastro completo</button>` : ''}
         <button class="btn" id="orc-obs-fechar">Fechar</button>
@@ -17198,6 +17303,11 @@ function orcAbrirObservacoes(id){
     try{ await navigator.clipboard.writeText(v); }catch(e){ const c = m.querySelector('#orc-obs-email'); c.select(); try{ document.execCommand('copy'); }catch(e2){} }
     showToast('E-mail copiado: ' + v, 'success');
   };
+  m.querySelector('#orc-obs-insta-abrir').onclick = ()=>{
+    const l = instaLink(m.querySelector('#orc-obs-insta').value);
+    if(!l){ showToast('Cole o link do Instagram (ou o @ do perfil).', 'error'); return; }
+    window.open(l, '_blank', 'noopener');
+  };
   m.querySelector('#orc-obs-fechar').onclick = ()=>m.remove();
   const btnCad = m.querySelector('#orc-obs-cadastro');
   if(btnCad) btnCad.onclick = ()=>orcEditarCadastroCliente(cli.id, id);
@@ -17213,7 +17323,10 @@ function orcAbrirObservacoes(id){
     const cAtual = (STATE.clientes||[]).find(c=>c.id === oAtual.clienteId);
     oAtual.anotacoes = m.querySelector('#orc-obs-anot').value.trim();
     oAtual.emailEnvio = email;
+    const insta = m.querySelector('#orc-obs-insta').value.trim();
+    oAtual.instagram = insta;
     if(cAtual){
+      cAtual.instagram = insta;
       cAtual.email = email || cAtual.email || '';
       cAtual.contatos = cts;
       if(cts[0]){ cAtual.contato = cts[0].fone; cAtual.pessoaContato = cts[0].nome; }
@@ -38918,11 +39031,18 @@ function licSubirTaxas(l){
   }
   if(l.comissaoPct == null){
     const v = doItem('comissaoPct');
-    l.comissaoPct = v != null ? v : 0;
+    l.comissaoPct = v != null ? v : licNumDireto(cfg.comissaoPct);
   }
   if(l.comissaoVendedor == null){
     const v = (l.itens||[]).map(x=>x.comissaoVendedor).find(x=>x);
-    l.comissaoVendedor = v || '';
+    l.comissaoVendedor = v || l.vendedor || '';
+  }
+  /* 02/12/2026: "tudo eles recebem 2%" — licitação que estava sem comissão
+     passa pra o % da loja, uma vez só (depois, o que ela mudar à mão vale) */
+  if(!l.comissao0212){
+    if(!licNumDireto(l.comissaoPct)) l.comissaoPct = licNumDireto(cfg.comissaoPct);
+    if(!l.comissaoVendedor && l.vendedor) l.comissaoVendedor = l.vendedor;
+    l.comissao0212 = true;
   }
   if(l.freteFinal == null) l.freteFinal = 0;
   /* imposto e comissão saem do item (valem pra dispensa inteira);
@@ -39102,8 +39222,85 @@ function licTotalLicitacao(l){
 /* ---------------------------------------------------------
    Prazo / cronômetro
    --------------------------------------------------------- */
+/* 02/12/2026: "estou participando, porém ela foi para a encerrada".
+   O prazo era SÓ o do PNCP. Agora: o que ela corrigiu à mão > a data-limite
+   lida no edital > a do PNCP. */
+function licLerDataEdital(txt){
+  const t = String(txt || '');
+  let a, m, d;
+  let x = t.match(/(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  if(x){ a = +x[1]; m = +x[2]; d = +x[3]; }
+  else{
+    x = t.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if(!x) return null;
+    d = +x[1]; m = +x[2]; a = +x[3]; if(a < 100) a += 2000;
+  }
+  if(!(m >= 1 && m <= 12 && d >= 1 && d <= 31)) return null;
+  /* a hora: "10:00", "10h", "10h30", "às 17 horas" — sem hora, vale o fim do dia */
+  const resto = t.replace(/\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}/, ' ');
+  const h = resto.match(/(\d{1,2})\s*(?::|h|hs|horas?)\s*(\d{2})?/i);
+  let hh = 23, mm = 59;
+  if(h && +h[1] <= 23){ hh = +h[1]; mm = h[2] ? +h[2] : 0; }
+  const p = n=>String(n).padStart(2, '0');
+  return `${a}-${p(m)}-${p(d)}T${p(hh)}:${p(mm)}:00`;
+}
+function licPrazoIso(l){
+  if(!l) return null;
+  if(l.prazoManual) return l.prazoManual;
+  const ed = licLerDataEdital(l.leitura && l.leitura.dataHoraLimite);
+  if(ed) return ed;
+  return l.dataEncerramentoProposta || l.dataAbertura || null;
+}
+/* PNCP e edital dizem datas diferentes (mais de 1 hora de diferença)? */
+function licPrazoDiverge(l){
+  const ed = licLerDataEdital(l && l.leitura && l.leitura.dataHoraLimite);
+  const pn = l && (l.dataEncerramentoProposta || l.dataAbertura);
+  if(!ed || !pn) return null;
+  const a = new Date(ed).getTime(), b = new Date(pn).getTime();
+  if(isNaN(a) || isNaN(b) || Math.abs(a - b) < 3600000) return null;
+  return { edital: new Date(ed), pncp: new Date(pn) };
+}
+function licCorrigirPrazo(id){
+  const l = licAchar(id); if(!l) return;
+  document.getElementById('modal-lic-prazo')?.remove();
+  const atual = licPrazoIso(l);
+  const val = atual ? String(atual).slice(0,16) : '';
+  const div = licPrazoDiverge(l);
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'modal-lic-prazo';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(440px,94vw);">
+      <h3 style="margin-top:0;">📅 Prazo para enviar a proposta</h3>
+      ${div ? `<div class="help-text" style="margin:0 0 8px;">PNCP: <b>${escapeHtml(licDataHora(div.pncp))}</b> · edital: <b>${escapeHtml(licDataHora(div.edital))}</b></div>` : ''}
+      <div class="field"><label>Data e hora certas (do edital)</label><input type="datetime-local" id="lic-prazo-novo" value="${escapeAttr(val)}"></div>
+      <div class="help-text">Com o prazo no futuro, a dispensa volta pra etapa em que estava, com tudo o que já foi feito.</div>
+      <div class="modal-actions">
+        ${l.prazoManual ? '<button class="btn" id="lic-prazo-tirar" style="margin-right:auto;">Voltar ao automático</button>' : ''}
+        <button class="btn" id="lic-prazo-cancelar">Cancelar</button><button class="btn btn-primary" id="lic-prazo-ok">Salvar</button></div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#lic-prazo-cancelar').onclick = ()=>m.remove();
+  const tirar = m.querySelector('#lic-prazo-tirar');
+  if(tirar) tirar.onclick = ()=>{ const a = licAchar(id); if(a){ delete a.prazoManual; licRegistrar(a, 'Prazo voltou ao automático (edital / PNCP)'); saveState(); } m.remove(); renderPortalLicitacoes(); };
+  m.querySelector('#lic-prazo-ok').onclick = ()=>{
+    const v = m.querySelector('#lic-prazo-novo').value;
+    if(!v){ showToast('Escolha a data e a hora.', 'error'); return; }
+    const a = licAchar(id); if(!a) return;
+    a.prazoManual = v + ':00';
+    licRegistrar(a, 'Prazo corrigido à mão: ' + licDataHora(new Date(a.prazoManual)));
+    saveState(); m.remove();
+    showToast(new Date(a.prazoManual).getTime() > Date.now() ? 'Prazo corrigido — a dispensa voltou pra em andamento.' : 'Prazo salvo.', 'success');
+    renderPortalLicitacoes();
+  };
+}
+function licPrazoAvisoHtml(l){
+  const div = licPrazoDiverge(l);
+  const p = licPrazoInfo(l);
+  return `<div style="margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      ${div && !l.prazoManual ? `<span style="background:#FBF0DC;color:#8A5A10;border:1px solid #E9C98B;border-radius:8px;padding:4px 10px;font-size:12.5px;font-weight:600;">⚠️ Prazo: PNCP diz ${escapeHtml(licDataHora(div.pncp))}, o edital diz ${escapeHtml(licDataHora(div.edital))} — vale o do edital</span>` : ''}
+      ${l.prazoManual ? `<span style="font-size:12.5px;color:var(--ink-soft);">📅 Prazo corrigido à mão: <b>${escapeHtml(licDataHora(new Date(l.prazoManual)))}</b></span>` : ''}
+      <button class="btn btn-sm" onclick="licCorrigirPrazo('${l.id}')">📅 ${p.encerrada ? 'Corrigir prazo / voltar pra em andamento' : 'Corrigir prazo'}</button></div>`;
+}
 function licPrazoInfo(l){
-  const iso = l.dataEncerramentoProposta || l.dataAbertura || null;
+  const iso = licPrazoIso(l);
   if(!iso) return { texto:'sem prazo informado', classe:'fim', encerrada:false, quando:null };
   const d = new Date(iso);
   if(isNaN(d.getTime())) return { texto:'sem prazo informado', classe:'fim', encerrada:false, quando:null };
@@ -39126,7 +39323,7 @@ function licPrazoInfo(l){
    puxa pra sexta, que é o último dia útil em que alguém lê.
    ========================================================= */
 function licDataDeEnvio(l){
-  const iso = l && (l.dataEncerramentoProposta || l.dataAbertura);
+  const iso = licPrazoIso(l);
   if(!iso) return null;
   const fim = new Date(iso);
   if(isNaN(fim.getTime())) return null;
@@ -42970,6 +43167,7 @@ function licCartaoEncerrada(l){
           <button class="btn btn-sm" onclick="licEncPerdemos('${l.id}')">Perdemos</button>`
           : `<button class="btn btn-sm" onclick="licDesistir('${l.id}')">Não participamos</button>`}
         <button class="btn btn-sm" onclick="licAbrir('${l.id}','processo')">Abrir</button>
+        <button class="btn btn-sm" onclick="licCorrigirPrazo('${l.id}')" title="Ainda está participando? Corrija o prazo (o do edital) e ela volta pra em andamento">↩ Voltar pra em andamento</button>
       </div>
     </div>
     ${licResultadoHtml(l)}
@@ -46315,6 +46513,8 @@ function licLeituraHtml(l){
 
     ${licConferenciaHtml(l)}
 
+    ${licPrazoAvisoHtml(l)}
+
     ${licFaixaEnvio(l)}
 
     ${licPendenciasHtml(l)}
@@ -49412,7 +49612,7 @@ function licLigarDetalhe(){
       if(!alvo){ renderPortalLicitacoes(); return; }
       const antes = JSON.stringify([alvo.impostoPct, alvo.comissaoPct, alvo.comissaoVendedor, alvo.freteFinal]);
       alvo[campo] = numerico ? licNumDireto(inp.value) : inp.value;
-      if(campo==='comissaoVendedor' && inp.value && !licNumDireto(alvo.comissaoPct)) alvo.comissaoPct = 3;
+      if(campo==='comissaoVendedor' && inp.value && !licNumDireto(alvo.comissaoPct)) alvo.comissaoPct = licNumDireto((STATE.config||{}).comissaoPct) || 2;
       if(inp.dataset.moeda) inp.value = licMoedaCampo(alvo[campo]);
       if(inp.dataset.pct)   inp.value = licPctCampo(alvo[campo]);
       if(JSON.stringify([alvo.impostoPct, alvo.comissaoPct, alvo.comissaoVendedor, alvo.freteFinal])===antes) return;
@@ -70268,7 +70468,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '01/12/2026 19:42';
+const SISTEMA_VERSAO = '02/12/2026 08:57';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
