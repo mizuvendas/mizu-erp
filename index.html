@@ -43615,6 +43615,32 @@ function licVoltarEtapa(id, etapa){
   saveState(); licAberta=null; licTela=null; licAba=(LIC_ETAPAS[etapa]||{}).aba||'analise';
   renderPortalLicitacoes();
 }
+/* 02/12/2026: "em Enviadas, permitir voltar pra alterar a proposta".
+   Volta pra precificação com tudo o que já tem; o orçamento é o MESMO
+   (gerar a proposta de novo atualiza ele). Venda feita não volta. */
+function licVoltarParaAlterar(id){
+  const l = licAchar(id); if(!l) return;
+  const orc = l.orcamentoId ? (STATE.orcamentos||[]).find(o=>o.id===l.orcamentoId) : null;
+  if(orc && (orc.status==='convertido' || orc.vendaGeradaId)){
+    showToast('Esta já virou venda — não dá pra alterar a proposta.', 'error'); return;
+  }
+  confirmAction('Alterar a proposta',
+    'A licitação volta pra Precificação com tudo o que você já fez' + (orc ? ` (o orçamento continua o nº ${orc.numero})` : '') +
+    '. Depois de mudar, gere a proposta de novo e marque "Já enviei" outra vez.',
+    ()=>{
+      const a = licAchar(id); if(!a) return;
+      a.etapa = 'precificacao';
+      a.status = 'Participando';
+      a.dataEnvioAnterior = a.dataEnvio || a.dataEnvioAnterior || null;
+      delete a.dataEnvio;
+      const o = a.orcamentoId ? (STATE.orcamentos||[]).find(x=>x.id===a.orcamentoId) : null;
+      if(o && o.status === 'enviado') o.status = 'pendente';
+      licRegistrar(a, 'Voltou pra precificação pra alterar a proposta (já tinha sido enviada).');
+      saveState();
+      licAbrir(id, 'precificar');
+      showToast('Pode alterar — depois gere a proposta e marque como enviada de novo.', 'success');
+    }, 'Alterar');
+}
 function licAvancarEtapa(id, etapa, tela){
   const l = licAchar(id); if(!l) return;
   if(etapa==='precificacao' && l.itens.length===0){
@@ -43948,6 +43974,7 @@ function licCartaoProposta(l){
             <button class="btn btn-sm" onclick="licResultado('${l.id}','ganhou_parcial')" title="Ganhamos alguns itens e perdemos outros — marque item por item">🏆 Em parte</button>
             <button class="btn btn-sm" onclick="licResultado('${l.id}','perdeu')">Perdemos</button>
             <button class="btn btn-sm" onclick="licAbrir('${l.id}','proposta')">Ver proposta</button>
+            <button class="btn btn-sm" onclick="licVoltarParaAlterar('${l.id}')" title="Volta pra precificação, no mesmo orçamento — depois gera a proposta de novo e marca como enviada">✏️ Alterar a proposta</button>
             <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Desistir</button>` : ''}
         <button class="btn btn-sm" onclick="licAbrirAnalise('${l.id}')" title="Custo x venda, item por item">📊 Análise</button>
         ${l.etapa==='desistiu' ? `<button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','proposta')">↩ Voltar a participar</button>
@@ -70468,7 +70495,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '02/12/2026 08:57';
+const SISTEMA_VERSAO = '02/12/2026 14:23';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
