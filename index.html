@@ -2063,9 +2063,11 @@ const PROPOSTA_PUBLICA_PADRAO = {
   cidade: 'Rio Verde',
   estado: 'GO',
   cep: '75.903-370',
-  banco: 'Banco BMP 0274',
-  agencia: '0001',
-  conta: '0985544-6'
+  /* 07/12/2026: banco mudou (era Banco BMP 0274 · ag. 0001 · conta 0985544-6) */
+  banco: 'Banco do Brasil (001)',
+  agencia: '221-6',
+  conta: '620319-1',
+  pix: '46.836.769/0001-45 (CNPJ)'
 };
 function dadosProposta(){
   return Object.assign({}, PROPOSTA_PUBLICA_PADRAO, (STATE.config && STATE.config.proposta) || {});
@@ -22692,6 +22694,7 @@ function gerarPdfPropostaPublica(orcamento, cliente){
       ${linhaSeTiver('Prazo de pagamento', p.prazoPagamento)}
       ${linhaSeTiver('Dados bancários', [E.banco, E.agencia ? 'Agência ' + E.agencia : '',
         E.conta ? 'Conta corrente ' + E.conta : ''].filter(Boolean).join(' · '))}
+      ${linhaSeTiver('PIX', E.pix)}
 
       <p class="just"><b>Declaramos que nos valores de preços ofertados estão inclusos</b> todas as
       despesas e custos diretos e indiretos relacionados à execução do Contrato, inclusive aquelas
@@ -46117,9 +46120,19 @@ function licAplicarRespostaIA(l, dado){
 
   /* ---- os itens ---- */
   const itensIA = Array.isArray(dado.itens) ? dado.itens.filter(x=>x && (x.descricao||'').trim()) : [];
+  /* 07/12/2026: o que a IA leu do edital também vira a LISTA de escolha
+     (Itens do edital) — e item marcado "não tenho interesse" não volta */
+  if(itensIA.length && !ehContinuacao){
+    l.itensEditalIA = itensIA.map((ia, pos)=>{ const q = Math.max(1, licNumDireto(ia.quantidade) || 1);
+      return { n: Number(ia.numero) || (pos+1), descricao: licLimparValor(ia.descricao), qtd: q,
+        unidade: licUnidadeLimpa(ia.unidade) || 'UND', valorUnit: licNumDireto(ia.valorUnitarioEstimado),
+        valorTotal: licNumDireto(ia.valorTotalEstimado) || (licNumDireto(ia.valorUnitarioEstimado) * q) }; });
+  }
+  const semInteresse = new Set((l.itensNaoParticipa||[]).map(Number));
   let novos = 0, atualizados = 0;
   itensIA.forEach((ia, pos)=>{
     const n = Number(ia.numero) || (pos+1);
+    if(semInteresse.has(n)) return;
     let it = l.itens.find(x=>Number(x.numero)===n);
     if(!it){
       licNovoItem(l.id, true);
@@ -47989,15 +48002,32 @@ function licItensDoTextoEdital(l){
   const t = textos.join(' ').replace(/\s+/g, ' ');
   const chave = (l.id || '') + ':' + t.length;
   if(LIC_CACHE_TABELA[chave]) return LIC_CACHE_TABELA[chave];
-  const rx = new RegExp('(?:^|\\s)(\\d{1,3})\\s+(' + LIC_UNIDADES_TABELA + ')\\s+(\\d+(?:[.,]\\d+)?)\\s+(.+?)\\s+R\\$\\s*([\\d.]+,\\d{2})\\s+R\\$\\s*([\\d.]+,\\d{2})', 'gi');
-  const porN = new Map(); let m;
-  while((m = rx.exec(t))){
-    const n = Number(m[1]);
-    if(!n || porN.has(n)) continue;
-    porN.set(n, { n, unidade: m[2].toUpperCase(), qtd: licMoedaBr(m[3]) || 1, descricao: m[4].trim(),
-      valorUnit: licMoedaBr(m[5]), valorTotal: licMoedaBr(m[6]), fonte: 'edital' });
-  }
-  const lista = [...porN.values()].sort((a,b)=>a.n - b.n);
+  /* 07/12/2026: "quero que seja pra todas as licitações" — cada edital põe
+     as colunas numa ordem. Tenta os formatos mais comuns e fica com o que
+     acha mais itens em sequência (1, 2, 3...). O "R$" é opcional. */
+  const U = '(' + LIC_UNIDADES_TABELA + ')', Q = '(\\d+(?:[.,]\\d+)?)', V = '(?:R\\$\\s*)?([\\d.]+,\\d{2})', N = '(?:^|\\s)(?:ITEM\\s*)?(\\d{1,3})[\\s.\\-–]+';
+  const formatos = [
+    /* a descrição tem teto de 1500 letras: sem isso a busca vira lenta num edital grande */
+    { rx: N + U + '\\s+' + Q + '\\s+(.{3,1500}?)\\s+' + V + '\\s+' + V, u:2, q:3, d:4, vu:5, vt:6 },       /* item unid qtd descrição unit total (UniRV) */
+    { rx: N + Q + '\\s+' + U + '\\s+(.{3,1500}?)\\s+' + V + '\\s+' + V, q:2, u:3, d:4, vu:5, vt:6 },       /* item qtd unid descrição unit total */
+    { rx: N + '(.{8,1500}?)\\s+' + U + '\\s+' + Q + '\\s+' + V + '\\s+' + V, d:2, u:3, q:4, vu:5, vt:6 }, /* item descrição unid qtd unit total */
+    { rx: N + '(.{8,1500}?)\\s+' + Q + '\\s+' + U + '\\s+' + V + '\\s+' + V, d:2, q:3, u:4, vu:5, vt:6 }  /* item descrição qtd unid unit total */
+  ];
+  const sequencia = mapa => { let k = 0; for(let i = 1; mapa.has(i); i++) k = i; return k; };
+  let melhor = new Map();
+  formatos.forEach(f=>{
+    const rx = new RegExp(f.rx, 'gi'), porN = new Map(); let m;
+    while((m = rx.exec(t))){
+      const n = Number(m[1]);
+      if(!n || n > 500 || porN.has(n)) continue;
+      const desc = String(m[f.d]).trim();
+      if(desc.length < 3 || /R\$/.test(desc)) continue;
+      porN.set(n, { n, unidade: String(m[f.u]).toUpperCase(), qtd: licMoedaBr(m[f.q]) || 1, descricao: desc,
+        valorUnit: licMoedaBr(m[f.vu]), valorTotal: licMoedaBr(m[f.vt]), fonte: 'edital' });
+    }
+    if(sequencia(porN) > sequencia(melhor) || (sequencia(porN) === sequencia(melhor) && porN.size > melhor.size)) melhor = porN;
+  });
+  const lista = sequencia(melhor) ? [...melhor.values()].sort((a,b)=>a.n - b.n) : [];
   LIC_CACHE_TABELA = { [chave]: lista };
   return lista;
 }
@@ -48013,13 +48043,31 @@ function licItensEdital(l){
       valorTotal: Number(x.valorTotal) || (Number(x.valorUnit)||0) * (Number(x.qtd)||1), fonte: 'pncp' }))
     .filter(x=>x.n > 0);
   const ed = licItensDoTextoEdital(l);
-  if(!ed.length) return pn.sort((a,b)=>a.n - b.n);
-  /* o edital manda; o PNCP só completa item que o edital não trouxe */
-  const pnN = new Map(pn.map(x=>[x.n, x]));
-  const saida = ed.map(x=>{ const p = pnN.get(x.n);
-    return Object.assign({}, x, { pncpDescricao: p && licDescDiverge(p.descricao, x.descricao) ? p.descricao : '' }); });
-  pn.forEach(p=>{ if(!ed.some(e=>e.n === p.n)) saida.push(p); });
-  return saida.sort((a,b)=>a.n - b.n);
+  /* fontes, em ordem de confiança: tabela do edital > itens que a IA leu do
+     edital > PNCP > digitados à mão > itens que já estão na precificação */
+  const ia = (Array.isArray(l && l.itensEditalIA) ? l.itensEditalIA : []).map(x=>Object.assign({}, x, { fonte: 'ia' }));
+  const mao = (Array.isArray(l && l.itensEditalManual) ? l.itensEditalManual : []).map(x=>Object.assign({}, x, { fonte: 'manual' }));
+  const jaNaPrec = (l && l.itens || []).filter(it=>Number(it.numero) > 0).map(it=>({ n: Number(it.numero),
+    descricao: it.descricao || it.descricaoProposta || '', qtd: licNumDireto(it.qtd) || 1, unidade: it.unidade || 'UND',
+    valorUnit: 0, valorTotal: licNumDireto(it.teto), fonte: 'precificacao' }));
+  const porN = new Map();
+  [ed, ia, pn, mao, jaNaPrec].forEach(lista=>lista.forEach(x=>{ if(x.n > 0 && !porN.has(x.n)) porN.set(x.n, Object.assign({}, x)); }));
+  /* o edital manda; o PNCP com outra descrição vira aviso */
+  if(ed.length) pn.forEach(p=>{ const x = porN.get(p.n);
+    if(x && x.fonte === 'edital' && licDescDiverge(p.descricao, x.descricao)) x.pncpDescricao = p.descricao; });
+  return [...porN.values()].sort((a,b)=>a.n - b.n);
+}
+/* item que não apareceu em lista nenhuma: ela digita (07/12/2026) */
+function licIncluirItemEditalManual(id){
+  const l = licAchar(id); if(!l) return;
+  const v = k=>(document.getElementById('lic-man-' + k) || {}).value || '';
+  const n = parseInt(v('n'), 10), descricao = v('desc').trim();
+  if(!n || n < 1){ showToast('Digite o número do item no edital.', 'error'); return; }
+  if(!descricao){ showToast('Digite a descrição do item.', 'error'); return; }
+  if(licItensEdital(l).some(x=>x.n === n)){ showToast(`O item ${n} já está na lista.`, 'error'); return; }
+  l.itensEditalManual = (l.itensEditalManual || []).concat([{ n, descricao, qtd: licNumDireto(v('qtd')) || 1,
+    unidade: licUnidadeLimpa(v('und')) || 'UND', valorUnit: 0, valorTotal: licNumDireto(v('valor')) }]);
+  saveState(); renderPortalLicitacoes();
 }
 /* itens já escolhidos com a descrição do PNCP: passam pra do edital (se ela não mexeu à mão) */
 function licCorrigirDescricoesPeloEdital(l){
@@ -48038,20 +48086,37 @@ function licItemNoEdital(l, n){ return (l.itens||[]).find(it=>Number(it.numero) 
 function licEscolhaItensHtml(l){
   const ed = licItensEdital(l);
   const temLink = !!licPedacosDoLink(l.numeroControlePNCP || l.linkPncp || '');
+  /* 07/12/2026: o quadro aparece SEMPRE — em toda licitação dá pra escolher
+     e, se o item não veio de lugar nenhum, digitar com o número do edital */
+  const formManual = `<div style="margin-top:10px;padding:10px 12px;border:1px dashed var(--border);border-radius:var(--radius-sm);">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px;">+ Item do edital que não apareceu na lista</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end;">
+        <label style="font-size:12px;">Nº<br><input id="lic-man-n" type="text" inputmode="numeric" style="width:56px;"></label>
+        <label style="font-size:12px;flex:1 1 260px;">Descrição (como está no edital)<br><input id="lic-man-desc" type="text" style="width:100%;"></label>
+        <label style="font-size:12px;">Qtd<br><input id="lic-man-qtd" type="text" inputmode="decimal" style="width:70px;"></label>
+        <label style="font-size:12px;">Unid.<br><input id="lic-man-und" type="text" style="width:60px;" placeholder="UND"></label>
+        <label style="font-size:12px;">Valor de referência (total)<br><input id="lic-man-valor" type="text" inputmode="decimal" style="width:110px;" placeholder="0,00"></label>
+        <button class="btn btn-sm" onclick="licIncluirItemEditalManual('${l.id}')">Incluir na lista</button>
+      </div></div>`;
   if(!ed.length){
-    return temLink ? `<div class="card"><h3 style="margin-top:0;">Itens do edital</h3>
-      <p class="help-text">Busque a lista de itens no PNCP para escolher de quais vai participar — cada um entra com o número do edital.</p>
-      <button class="btn btn-sm btn-primary" onclick="licBuscarItensEdital('${l.id}')">🔎 Buscar os itens do edital</button></div>` : '';
+    return `<div class="card"><h3 style="margin-top:0;">Itens do edital — escolha de quais vai participar</h3>
+      <p class="help-text">Ainda não tenho a lista de itens desta licitação. ${temLink ? 'Busque no PNCP, ' : ''}anexe o PDF do edital no processo
+        (eu leio a tabela de itens) ou digite os itens abaixo, com o número do edital.</p>
+      ${temLink ? `<button class="btn btn-sm btn-primary" onclick="licBuscarItensEdital('${l.id}')">🔎 Buscar os itens no PNCP</button>` : ''}
+      ${formManual}</div>`;
   }
   const nao = new Set((l.itensNaoParticipa||[]).map(Number));
+  const fontes = new Set(ed.map(x=>x.fonte));
+  const rotFonte = fontes.has('edital') ? '📄 Lido da tabela de itens do <b>edital</b> (vale o edital, não o PNCP).'
+    : fontes.has('ia') ? '📄 Itens lidos do <b>edital</b> pela análise.'
+    : fontes.has('pncp') ? '🌐 Lista do PNCP — anexe o PDF do edital no processo pra conferir pela tabela do edital.'
+    : '✏️ Itens digitados / já na precificação.';
   const nPart = ed.filter(x=>licItemNoEdital(l, x.n)).length, nNao = ed.filter(x=>nao.has(x.n) && !licItemNoEdital(l, x.n)).length;
   const falta = ed.length - nPart - nNao;
   return `<details class="card" ${falta ? 'open' : ''} id="lic-escolha-itens">
     <summary style="cursor:pointer;font-weight:700;font-size:15px;">Itens do edital — escolha de quais vai participar
       <span class="help-text" style="margin:0 0 0 8px;font-weight:400;">${ed.length} itens · ✓ ${nPart} participando · ✕ ${nNao} sem interesse${falta ? ` · <b style="color:var(--warning);">${falta} sem decidir</b>` : ''}</span></summary>
-    <div class="help-text" style="margin:8px 0 0;">${ed.some(x=>x.fonte === 'edital')
-      ? '📄 Lido da tabela de itens do <b>edital</b> (vale o edital, não o PNCP).'
-      : '🌐 Lista do PNCP — anexe o PDF do edital no processo pra conferir pela tabela do edital.'}</div>
+    <div class="help-text" style="margin:8px 0 0;">${rotFonte}</div>
     <div style="display:flex;flex-direction:column;gap:0;margin-top:8px;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;">
       ${ed.map((x, k)=>{
         const part = !!licItemNoEdital(l, x.n), semInt = !part && nao.has(x.n);
@@ -48070,7 +48135,8 @@ function licEscolhaItensHtml(l){
             ${x.valorUnit > 0 ? `<div class="help-text" style="margin:0;">${fmtMoney(x.valorUnit)} un.</div>` : ''}</div>
           <div style="flex:0 0 auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${acoes}</div>
         </div>`; }).join('')}
-    </div></details>`;
+    </div>
+    ${formManual}</details>`;
 }
 async function licBuscarItensEdital(id){
   const l = licAchar(id); if(!l) return;
@@ -48114,7 +48180,8 @@ function licVoltarItemEdital(id, n){
 /* itens que já estavam na precificação com o número da POSIÇÃO: acha o número
    do edital pela descrição (uma vez por dispensa). O que não achar fica marcado. */
 function licArrumarNumerosPeloEdital(l){
-  const ed = licItensEdital(l); if(!ed.length || l.numerosEdital0412) return;
+  if(l.numerosEdital0412) return;
+  const ed = licItensEdital(l).filter(x=>x.fonte !== 'precificacao' && x.fonte !== 'manual'); if(!ed.length) return;
   const norm = s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
   const usados = new Set();
   (l.itens||[]).forEach(it=>{
@@ -70668,7 +70735,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '06/12/2026 21:47';
+const SISTEMA_VERSAO = '07/12/2026 12:59';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
