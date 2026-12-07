@@ -47976,12 +47976,63 @@ function licUsarModelo(id, idx, jaAvisado){
    A lista vem do PNCP (l.itensPncp). Participar cria o item da precificação
    COM O NÚMERO DO EDITAL; "não tenho interesse" vai pra l.itensNaoParticipa.
    ========================================================= */
+/* 04/12/2026: "puxe de acordo com o edital, não com o PNCP — às vezes o
+   PNCP diverge, e o correto é o do edital". Lê a tabela de itens no texto
+   dos arquivos do processo (o PDF do edital): "05 UNIDADE 125 DESCRIÇÃO
+   R$ 121,63 R$ 15.203,75". Guarda em cache pelo tamanho do texto. */
+const LIC_UNIDADES_TABELA = 'UNIDADES?|UND|UN|PACOTES?|PCT|CAIXAS?|CX|ROLOS?|RESMAS?|FRASCOS?|LITROS?|GAL[ÃA]O|GAL[ÕO]ES|KG|PARE?S?|JOGOS?|KITS?|METROS?|FARDOS?|BLOCOS?|CARTELAS?|TUBOS?|POTES?|SACOS?|BOBINAS?|CONJUNTOS?|FOLHAS?|ENVELOPES?|SERVI[ÇC]OS?|L|ML|M';
+let LIC_CACHE_TABELA = {};
+function licMoedaBr(s){ return Number(String(s||'').replace(/\./g,'').replace(',','.')) || 0; }
+function licItensDoTextoEdital(l){
+  const textos = (l && l.arquivos || []).map(a=>a && a.texto || '').filter(Boolean);
+  if(!textos.length) return [];
+  const t = textos.join(' ').replace(/\s+/g, ' ');
+  const chave = (l.id || '') + ':' + t.length;
+  if(LIC_CACHE_TABELA[chave]) return LIC_CACHE_TABELA[chave];
+  const rx = new RegExp('(?:^|\\s)(\\d{1,3})\\s+(' + LIC_UNIDADES_TABELA + ')\\s+(\\d+(?:[.,]\\d+)?)\\s+(.+?)\\s+R\\$\\s*([\\d.]+,\\d{2})\\s+R\\$\\s*([\\d.]+,\\d{2})', 'gi');
+  const porN = new Map(); let m;
+  while((m = rx.exec(t))){
+    const n = Number(m[1]);
+    if(!n || porN.has(n)) continue;
+    porN.set(n, { n, unidade: m[2].toUpperCase(), qtd: licMoedaBr(m[3]) || 1, descricao: m[4].trim(),
+      valorUnit: licMoedaBr(m[5]), valorTotal: licMoedaBr(m[6]), fonte: 'edital' });
+  }
+  const lista = [...porN.values()].sort((a,b)=>a.n - b.n);
+  LIC_CACHE_TABELA = { [chave]: lista };
+  return lista;
+}
+function licNormDesc(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim(); }
+function licDescDiverge(a, b){
+  const x = licNormDesc(a), y = licNormDesc(b);
+  if(!x || !y) return false;
+  return !(x.startsWith(y.slice(0,80)) || y.startsWith(x.slice(0,80)));
+}
 function licItensEdital(l){
-  const pn = Array.isArray(l && l.itensPncp) ? l.itensPncp : [];
-  return pn.map(x=>({ n: Number(x.n), descricao: String(x.descricao||'').trim(), qtd: Number(x.qtd)||1,
+  const pn = (Array.isArray(l && l.itensPncp) ? l.itensPncp : []).map(x=>({ n: Number(x.n), descricao: String(x.descricao||'').trim(), qtd: Number(x.qtd)||1,
       unidade: x.unidade || 'UND', valorUnit: Number(x.valorUnit)||0,
-      valorTotal: Number(x.valorTotal) || (Number(x.valorUnit)||0) * (Number(x.qtd)||1) }))
-    .filter(x=>x.n > 0).sort((a,b)=>a.n - b.n);
+      valorTotal: Number(x.valorTotal) || (Number(x.valorUnit)||0) * (Number(x.qtd)||1), fonte: 'pncp' }))
+    .filter(x=>x.n > 0);
+  const ed = licItensDoTextoEdital(l);
+  if(!ed.length) return pn.sort((a,b)=>a.n - b.n);
+  /* o edital manda; o PNCP só completa item que o edital não trouxe */
+  const pnN = new Map(pn.map(x=>[x.n, x]));
+  const saida = ed.map(x=>{ const p = pnN.get(x.n);
+    return Object.assign({}, x, { pncpDescricao: p && licDescDiverge(p.descricao, x.descricao) ? p.descricao : '' }); });
+  pn.forEach(p=>{ if(!ed.some(e=>e.n === p.n)) saida.push(p); });
+  return saida.sort((a,b)=>a.n - b.n);
+}
+/* itens já escolhidos com a descrição do PNCP: passam pra do edital (se ela não mexeu à mão) */
+function licCorrigirDescricoesPeloEdital(l){
+  const ed = licItensEdital(l).filter(x=>x.fonte === 'edital');
+  if(!ed.length) return;
+  (l.itens||[]).forEach(it=>{
+    const x = ed.find(e=>e.n === Number(it.numero)); if(!x) return;
+    if(!licDescDiverge(it.descricao, x.descricao)) return;
+    const mao = it.mao || {};
+    if(!mao.descricao) it.descricao = x.descricao;
+    if(!mao.descricaoProposta) it.descricaoProposta = x.descricao;
+    it.descricaoDoEdital = true;
+  });
 }
 function licItemNoEdital(l, n){ return (l.itens||[]).find(it=>Number(it.numero) === Number(n)); }
 function licEscolhaItensHtml(l){
@@ -47998,23 +48049,28 @@ function licEscolhaItensHtml(l){
   return `<details class="card" ${falta ? 'open' : ''} id="lic-escolha-itens">
     <summary style="cursor:pointer;font-weight:700;font-size:15px;">Itens do edital — escolha de quais vai participar
       <span class="help-text" style="margin:0 0 0 8px;font-weight:400;">${ed.length} itens · ✓ ${nPart} participando · ✕ ${nNao} sem interesse${falta ? ` · <b style="color:var(--warning);">${falta} sem decidir</b>` : ''}</span></summary>
-    <div class="table-wrap" style="margin-top:10px;"><table class="data-table">
-      <thead><tr><th style="width:52px;">Item</th><th>Descrição (edital)</th><th class="num">Qtd</th><th class="num">Valor de referência</th><th style="width:230px;"></th></tr></thead>
-      <tbody>${ed.map(x=>{
+    <div class="help-text" style="margin:8px 0 0;">${ed.some(x=>x.fonte === 'edital')
+      ? '📄 Lido da tabela de itens do <b>edital</b> (vale o edital, não o PNCP).'
+      : '🌐 Lista do PNCP — anexe o PDF do edital no processo pra conferir pela tabela do edital.'}</div>
+    <div style="display:flex;flex-direction:column;gap:0;margin-top:8px;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;">
+      ${ed.map((x, k)=>{
         const part = !!licItemNoEdital(l, x.n), semInt = !part && nao.has(x.n);
         const acoes = part
-          ? `<span style="color:var(--positive);font-weight:700;">✓ Participando</span> <button class="btn btn-sm" onclick="licNaoParticiparItem('${l.id}',${x.n})" title="Tirar da precificação">✕</button>`
+          ? `<span style="color:var(--positive);font-weight:700;">✓ Participando</span> <button class="btn btn-sm" onclick="licNaoParticiparItem('${l.id}',${x.n})" title="Tirar da precificação">✕ Tirar</button>`
           : semInt
             ? `<span style="color:var(--ink-faint);">Não tenho interesse</span> <button class="btn btn-sm" onclick="licVoltarItemEdital('${l.id}',${x.n})">↩ desfazer</button>`
             : `<button class="btn btn-sm btn-primary" onclick="licParticiparItem('${l.id}',${x.n})">✓ Vou participar</button>
                <button class="btn btn-sm" onclick="licNaoParticiparItem('${l.id}',${x.n})">✕ Não tenho interesse</button>`;
-        return `<tr style="${semInt ? 'opacity:.55;text-decoration:line-through;' : ''}${part ? 'background:#F3FAF6;' : ''}">
-          <td><b>${String(x.n).padStart(2,'0')}</b></td>
-          <td style="font-size:12.5px;">${escapeHtml(x.descricao.slice(0,180))}${x.descricao.length > 180 ? '…' : ''}</td>
-          <td class="num">${fmtNum(x.qtd)} ${escapeHtml(x.unidade)}</td>
-          <td class="num">${x.valorTotal > 0 ? fmtMoney(x.valorTotal) : '—'}</td>
-          <td style="text-decoration:none;white-space:nowrap;">${acoes}</td></tr>`; }).join('')}</tbody>
-    </table></div></details>`;
+        return `<div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;padding:10px 12px;${k ? 'border-top:1px solid var(--border);' : ''}${part ? 'background:#F3FAF6;' : ''}">
+          <b style="flex:0 0 34px;font-size:15px;">${String(x.n).padStart(2,'0')}</b>
+          <div style="flex:1 1 380px;min-width:0;font-size:12.5px;line-height:1.45;${semInt ? 'opacity:.5;text-decoration:line-through;' : ''}">${escapeHtml(x.descricao)}
+            ${x.pncpDescricao ? `<details style="margin-top:4px;text-decoration:none;"><summary style="cursor:pointer;color:var(--warning);font-weight:600;">⚠️ O PNCP tem outra descrição (vale a do edital)</summary>
+              <div style="color:var(--ink-faint);margin-top:3px;">PNCP: ${escapeHtml(x.pncpDescricao)}</div></details>` : ''}</div>
+          <div style="flex:0 0 150px;text-align:right;font-size:12.5px;">${fmtNum(x.qtd)} ${escapeHtml(x.unidade)}<br><b>${x.valorTotal > 0 ? fmtMoney(x.valorTotal) : '—'}</b>
+            ${x.valorUnit > 0 ? `<div class="help-text" style="margin:0;">${fmtMoney(x.valorUnit)} un.</div>` : ''}</div>
+          <div style="flex:0 0 auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${acoes}</div>
+        </div>`; }).join('')}
+    </div></details>`;
 }
 async function licBuscarItensEdital(id){
   const l = licAchar(id); if(!l) return;
@@ -48094,6 +48150,7 @@ function licRemoverItem(id, itemId){
 
 function licTelaPrecificar(l){
   licArrumarNumerosPeloEdital(l);
+  licCorrigirDescricoesPeloEdital(l);
   const t = licTotalLicitacao(l);
   /* Item sem preço de venda ainda não é item no vermelho — é item que
      falta precificar. Misturar os dois faz o resumo mentir. */
@@ -70611,7 +70668,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '04/12/2026 19:14';
+const SISTEMA_VERSAO = '06/12/2026 21:47';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
