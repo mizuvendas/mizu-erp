@@ -39609,7 +39609,7 @@ function licContagemAbas(){
     analise:       licPorEtapaAbertas(['analise']).length,
     precificacao:  licPorEtapaAbertas(['precificacao']).length,
     propostas:     licPorEtapaAbertas(['proposta']).length,
-    enviadas:      licPorEtapaAbertas(['enviada']).length + licPorEtapa(['ganhou','ganhou_parcial','entregue']).length,
+    enviadas:      licPorEtapa(['enviada']).length + licPorEtapa(['ganhou','ganhou_parcial','entregue']).length,
     perdidas:      licPorEtapa(['perdeu','desistiu']).length,
     produtos:      licHistoricoProdutos().length,
     encerradas:    licEncerradas().length
@@ -39634,9 +39634,9 @@ function licAlertaDaAba(id){
     }).length;
     return apertadas ? { classe:'urgente', quantos:apertadas, porque:'pronta e o prazo encerra em menos de 48h' } : null;
   }
-  /* 26/11/2026: a enviada com prazo vencido mora em Encerradas — o "vale cobrar" foi junto */
-  if(id==='encerradas'){
-    const cobrar = licEncerradas().filter(l=>licPrecisaCobrar(l) && !licEncTemResultado(l)).length;
+  /* 07/12/2026: a enviada fica em Enviadas até ela marcar o resultado — o "vale cobrar" volta pra lá */
+  if(id==='enviadas'){
+    const cobrar = licPorEtapa(['enviada']).filter(l=>licPrecisaCobrar(l) && !licEncTemResultado(l)).length;
     return cobrar ? { classe:'atencao', quantos:cobrar, porque:'enviada, sem resultado há dias — vale cobrar' } : null;
   }
   return null;
@@ -42986,7 +42986,10 @@ if(location.protocol === 'https:') setTimeout(()=>{ licBuscaPncpVerificar(); set
    Só PNCP (pedido dela: outros portais ficam pra depois).
    ========================================================= */
 const MIZU_CNPJ = '46836769000145';
-const LIC_ENC_ETAPAS = ['analise','precificacao','proposta','enviada'];
+/* 07/12/2026: "as que participamos e enviamos não devem sair de Enviadas;
+   lá também deve procurar resultado; só sai quando nós marcarmos" —
+   enviada NÃO vai mais pra Encerradas (que fica só pro que não foi enviado) */
+const LIC_ENC_ETAPAS = ['analise','precificacao','proposta'];
 let licEncFiltro = 'todas';
 let LIC_RES_RODANDO = false;
 
@@ -43037,7 +43040,7 @@ async function licResultadoPncp(l){
 async function licBuscarResultados(lista, automatico){
   if(LIC_RES_RODANDO){ if(!automatico) showToast('Já estou buscando os resultados…', 'info'); return 0; }
   LIC_RES_RODANDO = true;
-  const bt = document.getElementById('lic-enc-buscar');
+  const bt = document.getElementById('lic-enc-buscar') || document.getElementById('lic-env-buscar');
   if(bt){ bt.disabled = true; bt.textContent = '⏳ Buscando resultados…'; }
   let saiu = 0, falhas = 0;
   const novos = [];
@@ -43065,7 +43068,7 @@ async function licBuscarResultados(lista, automatico){
       mostrarNotificacaoGlobal('🏛️ Saiu resultado no PNCP',
         novos.length === 1 ? `${(l.orgao||'').slice(0,60)} — ${l.resultadoPncp.nossos ? '🏆 a Mizu ganhou ' + l.resultadoPncp.nossos + ' item(ns)!' : 'veja quem ganhou'}`
                            : `${novos.length} dispensas encerradas já têm resultado.`,
-        'info', ()=>{ navigateTo('licitacoes'); licIrAba('encerradas'); });
+        'info', ()=>{ navigateTo('licitacoes'); licIrAba(l.etapa === 'enviada' ? 'enviadas' : 'encerradas'); });
     }
     return saiu;
   }finally{
@@ -43086,7 +43089,9 @@ function licResultadosVerificar(){
     /* + as de "Não ganhamos" ainda sem o preço do vencedor (27/11/2026) */
     const perdidasSemPreco = licPorEtapa(['perdeu']).filter(l=>(l.itens||[]).length
       && !(l.itens||[]).some(it=>licNumDireto((it.vencedor||{}).precoUnit) > 0) && espera(l));
-    const lista = licEncerradas().filter(espera).concat(perdidasSemPreco);
+    /* enviadas que já passaram do prazo também (ficam em Enviadas, 07/12/2026) */
+    const enviadasVencidas = licPorEtapa(['enviada']).filter(l=>licEstaEncerrada(l) && espera(l));
+    const lista = licEncerradas().filter(espera).concat(enviadasVencidas, perdidasSemPreco);
     if(lista.length) licBuscarResultados(lista.slice(0, 40), true);
   }catch(e){ console.warn(e); }
 }
@@ -43186,7 +43191,9 @@ function licPainelEncerradas(){
     com: todas.filter(licEncTemResultado).length,
     aguardando: todas.filter(l=>!licEncTemResultado(l)).length
   };
-  const filtros = [['todas','Todas'],['enviadas','📤 Enviadas'],['nao','Não enviadas'],['com','✅ Com resultado'],['aguardando','⏳ Aguardando']];
+  /* enviadas agora ficam na aba Enviadas (07/12/2026) — aqui só as que não foram enviadas */
+  const filtros = [['todas','Todas'],['com','✅ Com resultado'],['aguardando','⏳ Aguardando']];
+  if(licEncFiltro === 'enviadas' || licEncFiltro === 'nao') licEncFiltro = 'todas';
   const lista = todas.filter(l=> licEncFiltro === 'enviadas' ? licEncEnviada(l)
     : licEncFiltro === 'nao' ? !licEncEnviada(l)
     : licEncFiltro === 'com' ? licEncTemResultado(l)
@@ -43196,7 +43203,7 @@ function licPainelEncerradas(){
     <div class="lic-topo">
       <div>
         <h3>⏱️ Encerradas</h3>
-        <div class="sub">Dispensas que estavam em andamento (análise, precificação, prontas ou enviadas) e cujo prazo já passou.
+        <div class="sub">Dispensas que estavam em andamento (análise, precificação ou prontas) e cujo prazo passou sem a proposta ser enviada — as enviadas ficam na aba Enviadas até você marcar o resultado.
           Aqui você vê se o resultado já saiu no PNCP — quem ganhou e por quanto.</div>
       </div>
       <div class="acoes">
@@ -43845,21 +43852,25 @@ function licPainelPropostas(){
 }
 
 function licPainelEnviadas(){
-  const lista = licPorEtapaAbertas(['enviada']).concat(licPorEtapa(['ganhou','ganhou_parcial','entregue']));
+  const lista = licPorEtapa(['enviada']).concat(licPorEtapa(['ganhou','ganhou_parcial','entregue']));
   const grupos = [
     { etapas:['enviada'],  titulo:'Enviadas — aguardando retorno' },
     { etapas:['ganhou','entregue'], titulo:'Ganhamos' },
     { etapas:['ganhou_parcial'], titulo:'Ganhamos em parte' }
   ];
   const cobrar = lista.filter(licPrecisaCobrar).length;
+  const aguardando = licPorEtapa(['enviada']);
+  const ult = (STATE.config||{}).licResultadosEm;
   return `
     <div class="lic-topo">
       <div>
         <h3>Enviadas</h3>
-        <div class="sub">A proposta já saiu. Daqui pra frente é aguardar o resultado — e quando ganha,
-          é aqui que começa a compra.</div>
+        <div class="sub">A proposta já saiu. Fica aqui até você marcar o resultado (Ganhamos, Em parte ou Perdemos) —
+          e quando ganha, é aqui que começa a compra.</div>
       </div>
+      ${aguardando.length ? `<div class="acoes"><button class="btn btn-primary" id="lic-env-buscar" onclick="licBuscarResultados(licPorEtapa(['enviada']), false)">🔄 Buscar resultados no PNCP</button></div>` : ''}
     </div>
+    ${aguardando.length ? `<div class="help-text" style="margin:-4px 0 10px;">${ult ? 'Última conferência: ' + new Date(ult).toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) + ' · ' : ''}O sistema confere sozinho, a cada 3 horas, as enviadas que já passaram do prazo.</div>` : ''}
     ${cobrar>0 ? `<div class="lic-doc aviso" style="display:block;">
       <b>⏰ ${cobrar} proposta${cobrar===1?'':'s'} passou dos ${LIC_DIAS_PRA_COBRAR} dias sem retorno.</b>
       <small>Vale ligar ou mandar e-mail pro órgão e perguntar se já homologaram.</small></div>`:''}
@@ -43963,6 +43974,7 @@ function licCartaoProposta(l){
         ${licLinksHtml(l)}
         ${l.etapa==='proposta' ? licFaixaQuandoEnviar(l) + licFaixaEnvio(l) : ''}
         ${licAvisoCobrar(l, false)}
+        ${l.etapa==='enviada' && typeof licResultadoHtml === 'function' ? licResultadoHtml(l) : ''}
       </div>
       <div class="dir">
         ${l.etapa==='proposta' ? (()=>{ const p = licPrazoInfo(l);
@@ -43974,6 +43986,7 @@ function licCartaoProposta(l){
             <button class="btn btn-sm" onclick="licAbrir('${l.id}','proposta')">Abrir proposta →</button>
             <button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','precificacao')">‹ Voltar</button>
             <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Desistir</button>` : ''}
+        ${l.etapa==='enviada' && licPedacosDoLink(l.numeroControlePNCP || l.linkPncp || '') ? `<button class="btn btn-sm" onclick="licBuscarResultados([licAchar('${l.id}')], false)" title="Busca no PNCP quem ganhou e por quanto">🔄 Ver resultado</button>` : ''}
         ${l.etapa==='enviada' ? `<button class="btn btn-sm btn-primary" onclick="licResultado('${l.id}','ganhou')">🏆 Ganhamos</button>
             <button class="btn btn-sm" onclick="licResultado('${l.id}','ganhou_parcial')" title="Ganhamos alguns itens e perdemos outros — marque item por item">🏆 Em parte</button>
             <button class="btn btn-sm" onclick="licResultado('${l.id}','perdeu')">Perdemos</button>
@@ -70735,7 +70748,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '07/12/2026 12:59';
+const SISTEMA_VERSAO = '07/12/2026 14:04';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
