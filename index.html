@@ -1016,6 +1016,7 @@ body.bal-foco .bal-voltar-menu{ display:inline-block; }
   background:var(--primary-escuro); color:#fff; flex-shrink:0; }
 .orc-gaveta-topo strong{ font-size:16px; }
 .orc-gaveta-sub{ font-size:12.5px; opacity:.8; }
+.orc-campo-falta{ outline:3px solid #d9534f !important; outline-offset:2px; box-shadow:0 0 0 6px rgba(217,83,79,.18) !important; }
 .orc-gaveta-x{ margin-left:auto; width:34px; height:34px; min-width:34px; border-radius:50%; border:none;
   background:rgba(255,255,255,0.18); color:#fff; font-size:16px; cursor:pointer; line-height:1; }
 .orc-gaveta-x:hover{ background:rgba(255,255,255,0.32); }
@@ -5700,6 +5701,10 @@ const CEL_BAIXO = [
 ];
 let CEL_MONTADO = false;
 let CEL_VOLTANDO = false;
+/* history.back() que o próprio sistema dá (fechou menu/Ver mais pelo toque):
+   o popstate que vem depois não é o voltar dela e não pode andar de tela */
+let CEL_POP_PROPRIO = false;
+function celVoltarSilencioso(){ CEL_POP_PROPRIO = true; try{ history.back(); }catch(e){ CEL_POP_PROPRIO = false; } setTimeout(()=>{ CEL_POP_PROPRIO = false; }, 700); }
 
 function celAtivo(){ return document.body && document.body.classList.contains('cel'); }
 function celEhCelular(){
@@ -5946,7 +5951,7 @@ function celMontar(){
     const d = ev.target;
     if(d && d.classList && d.classList.contains('acoes-ver-mais') && celAtivo()){
       if(d.open) celEmpilhar('folha');
-      else if(!CEL_VOLTANDO && history.state && history.state.celTipo === 'folha' && !document.querySelector('details.acoes-ver-mais[open]')){ try{ history.back(); }catch(e){} }
+      else if(!CEL_VOLTANDO && history.state && history.state.celTipo === 'folha' && !document.querySelector('details.acoes-ver-mais[open]')){ celVoltarSilencioso(); }
       setTimeout(celFolhaVigiar, 0);
     }
   }, true);
@@ -5979,7 +5984,7 @@ function celMenu(abrir){
   const estava = document.body.classList.contains('cel-menu-aberto');
   document.body.classList.toggle('cel-menu-aberto', !!abrir);
   if(abrir && !estava) celEmpilhar('menu');
-  if(!abrir && estava && !CEL_VOLTANDO && history.state && history.state.celTipo === 'menu'){ try{ history.back(); }catch(e){} }
+  if(!abrir && estava && !CEL_VOLTANDO && history.state && history.state.celTipo === 'menu'){ celVoltarSilencioso(); }
 }
 function celBusca(){
   const ab = !document.body.classList.contains('cel-busca-aberta');
@@ -6058,30 +6063,50 @@ function celPaginaAtual(){
   const a = document.querySelector('.page.active');
   return a ? a.id.replace('page-', '') : 'dashboard';
 }
+/* Devolve o que fechou: 'menu' e 'folha' têm a própria entrada no
+   histórico (o voltar já a consumiu); o resto ('outro') não tem — o
+   voltar comeu a entrada da TELA, e ela precisa ser devolvida. */
 function celFecharAlgo(){
-  if(document.body.classList.contains('cel-menu-aberto')){ celMenu(false); return true; }
-  if(document.body.classList.contains('cel-busca-aberta')){ document.body.classList.remove('cel-busca-aberta'); return true; }
-  if(document.querySelector('details.acoes-ver-mais[open]')){ orcVerMaisFecharTodos(null); celFolhaVigiar(); return true; }
-  const zoom = document.getElementById('sug-zoom'); if(zoom){ zoom.remove(); return true; }
-  if(document.getElementById('sug-modal')){ sugFecharQuadro(); return true; }
+  if(document.body.classList.contains('cel-menu-aberto')){ celMenu(false); return 'menu'; }
+  if(document.body.classList.contains('cel-busca-aberta')){ document.body.classList.remove('cel-busca-aberta'); return 'outro'; }
+  if(document.querySelector('details.acoes-ver-mais[open]')){ orcVerMaisFecharTodos(null); celFolhaVigiar(); return 'folha'; }
+  const zoom = document.getElementById('sug-zoom'); if(zoom){ zoom.remove(); return 'outro'; }
+  if(document.getElementById('sug-modal')){ sugFecharQuadro(); return 'outro'; }
   const modais = [...document.querySelectorAll('.modal-overlay.open')];
   if(modais.length){
     const m = modais[modais.length - 1];
     const x = m.querySelector('.modal-x-global, .modal-rapido-fechar-x, [data-fechar], .btn-cancelar');
     if(x) x.click(); else m.classList.remove('open');
-    return true;
+    return 'outro';
   }
+  /* 07/12/2026: a gaveta só conta se a tela de Orçamentos está na frente.
+     Ela fica "aberta" escondida quando ela vai pra outra tela pelo menu, e
+     o voltar fechava essa gaveta invisível em vez de voltar de tela —
+     "às vezes ele não volta". */
   const gav = document.getElementById('orc-gaveta');
-  if(gav && gav.classList.contains('aberta')){ const x = document.getElementById('orc-btn-fechar-gaveta'); if(x){ x.click(); return true; } }
+  const pagOrc = document.getElementById('page-orcamentos');
+  if(gav && gav.classList.contains('aberta') && pagOrc && pagOrc.classList.contains('active')){
+    const x = document.getElementById('orc-btn-fechar-gaveta'); if(x){ x.click(); return 'outro'; }
+  }
   return false;
 }
 function celVoltar(ev){
   if(!celAtivo()) return;
+  if(CEL_POP_PROPRIO){ CEL_POP_PROPRIO = false; return; }
   let fechou = false;
   CEL_VOLTANDO = true;
   try{ fechou = celFecharAlgo(); }finally{ CEL_VOLTANDO = false; }
-  if(fechou) return;
+  /* 07/12/2026: janela/orçamento não empilham nada ao abrir; o voltar que
+     os fecha comia a entrada da tela, e cada vez sobrava uma a menos —
+     até o voltar pular tela ou sair do sistema. Devolve a entrada. */
   const st = ev.state;
+  const atual = celPaginaAtual();
+  const mesmaTela = !!(st && st.celPage === atual && !st.celTipo);
+  if(fechou === 'outro' && !mesmaTela){ try{ history.pushState({ celPage: atual }, ''); }catch(e){} }
+  if(fechou) return;
+  /* entrada repetida da mesma tela (ou de um menu que já fechou): o voltar
+     "não fazia nada" — pula pra entrada de verdade de trás */
+  if(st && st.celPage === atual){ try{ history.back(); }catch(e){} return; }
   if(st && st.celPage && st.celPage !== celPaginaAtual()){
     CEL_VOLTANDO = true;
     try{ navigateTo(st.celPage); }finally{ CEL_VOLTANDO = false; }
@@ -6096,7 +6121,11 @@ function celDepoisDeNavegar(page){
   /* trocou de tela: o teclado de um campo da tela anterior não pode ficar "ligado" */
   try{ const a = document.activeElement; if(a && a.blur && a.matches && a.matches('input,textarea,select')) a.blur(); }catch(e){}
   document.body.classList.remove('cel-digitando');
-  if(!CEL_VOLTANDO){ try{ history.pushState({ celPage: page }, ''); }catch(e){} }
+  if(!CEL_VOLTANDO){
+    const hs = history.state;
+    /* mesma tela de novo não vira outra entrada — senão o voltar "não volta" */
+    if(!(hs && hs.celPage === page && !hs.celTipo)){ try{ history.pushState({ celPage: page }, ''); }catch(e){} }
+  }
   try{ window.scrollTo(0, 0); }catch(e){}
   setTimeout(celRotularTabelas, 150);
 }
@@ -20712,6 +20741,9 @@ function orcFaltaAlgoAntesDoPagamento(){
   if(STATE.orcamentos.some(o=>o.numero===numero && o.id!==orcamentoEmEdicaoId))
     return `Já existe um orçamento com o número ${numero} — escolha outro.`;
   if(!clienteId) return 'Selecione o cliente.';
+  /* 07/12/2026: o vendedor era cobrado só DEPOIS da janela do pagamento —
+     no celular ela escolhia PIX, tocava em Salvar e nada acontecia. */
+  if(!((document.getElementById('orc-vendedor')||{}).value||'').trim()) return 'Escolha o vendedor — todo orçamento precisa de um.';
   if(!data) return 'Informe a data.';
   if((carrinhoOrcamentoAtual||[]).length===0) return 'Adicione ao menos um item ao orçamento.';
   const temRepasse = (document.getElementById('orc-tem-repasse')||{}).checked;
@@ -20722,6 +20754,29 @@ function orcFaltaAlgoAntesDoPagamento(){
     if(isNaN(pct) || pct<=0) return 'Informe um percentual de repasse válido.';
   }
   return null;
+}
+
+/* 07/12/2026: no celular o aviso aparecia e a tela ficava parada, sem
+   mostrar ONDE estava o que faltava — parecia que o botão não funcionava.
+   Agora leva até o campo e deixa ele em destaque. */
+function orcIrAoCampoQueFalta(msg){
+  const m = String(msg||'').toLowerCase();
+  const id = /vendedor/.test(m) ? 'orc-vendedor'
+    : /cliente/.test(m) ? (document.getElementById('orc-cliente-sug') ? 'orc-cliente-sug' : 'orc-cliente')
+    : /número do orçamento|com o número/.test(m) ? 'orc-numero'
+    : /data prevista/.test(m) ? 'orc-vencimento-receber'
+    : /data/.test(m) ? 'orc-data'
+    : /item/.test(m) ? 'orc-item-produto-busca'
+    : /pagador/.test(m) ? 'orc-pagador'
+    : /repasse/.test(m) ? 'orc-repasse-pct' : '';
+  const el = id && document.getElementById(id);
+  if(!el || el.offsetParent === null) return;
+  try{
+    el.scrollIntoView({block:'center', behavior:'smooth'});
+    el.classList.add('orc-campo-falta');
+    setTimeout(()=>{ try{ el.focus({preventScroll:true}); }catch(e){} }, 250);
+    setTimeout(()=>el.classList.remove('orc-campo-falta'), 2600);
+  }catch(e){}
 }
 
 /* Quanto está sendo fechado — é o número que faz ela escolher boleto em
@@ -20831,7 +20886,7 @@ function salvarOrcamento(){
      formulário; depois de respondida, cai de volta aqui e segue */
   if(!orcPagamentoRespondido && document.getElementById('orc-pagamento-oculto')){
     const falta = orcFaltaAlgoAntesDoPagamento();
-    if(falta){ showToast(falta, 'error'); return; }
+    if(falta){ showToast(falta, 'error'); orcIrAoCampoQueFalta(falta); return; }
     orcAbrirJanelaPagamento(
       orcamentoEmEdicaoId ? 'Salvar alterações' : 'Finalizar orçamento',
       'Salvar orçamento',
@@ -40283,8 +40338,8 @@ function licDeclaracaoUnificadaHtml(l, local){
   const data = `${String(hoje.getDate()).padStart(2,'0')}/${String(hoje.getMonth()+1).padStart(2,'0')}/${hoje.getFullYear()}`;
   const ender = `${E.endereco||''}${E.bairro?', '+E.bairro:''}`;
   const enderCompleto = `${ender}, ${E.cidade||''}/${E.estado||''}${E.cep?', CEP '+E.cep:''}`;
-  const rgTxt = r.rg ? `RG ${h(r.rg)}${r.rgOrgao?' '+h(r.rgOrgao):''}` : '';
-  const cpfTxt = r.cpf ? `CPF ${h(r.cpf)}` : '';
+  const rgTxt = r.rg ? `<span style="white-space:nowrap">RG ${h(r.rg)}${r.rgOrgao?' '+h(r.rgOrgao):''}</span>` : '';
+  const cpfTxt = r.cpf ? `<span style="white-space:nowrap">CPF ${h(r.cpf)}</span>` : '';
   const itens = [
     'cumpre plenamente os requisitos de habilitação, conforme disposto no art. 63, inciso I, da Lei Federal n.º 14.133/21;',
     `inexistem fatos impeditivos para sua habilitação no procedimento de ${ehPregao?'licitação':'dispensa'}, ciente da obrigatoriedade de declarar ocorrências posteriores;`,
@@ -40306,9 +40361,10 @@ function licDeclaracaoUnificadaHtml(l, local){
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
     <title>${h(`Declaração Unificada${proc?' - '+String(proc).replace(/[\\/:*?"<>|]/g,'-'):''} - Mizu`)}</title>
     <style>
-      @page{ size:A4; margin:14mm 16mm; }
+      /* margens do modelo da Dispensa 88: ~2 cm nas laterais e em cima, folga maior embaixo */
+      @page{ size:A4; margin:20mm 20mm 25mm 20mm; }
       *{ -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; box-sizing:border-box; }
-      body{ font-family:Arial, Helvetica, sans-serif; font-size:10.5pt; color:#111; margin:0; line-height:1.45; }
+      body{ font-family:Arial, Helvetica, sans-serif; font-size:11pt; color:#111; margin:0; line-height:1.5; }
       .topo{ display:flex; align-items:center; gap:14px; padding-bottom:8px; border-bottom:2.5px solid #1a7a9a; }
       .topo img{ height:64px; border-radius:6px; }
       .topo .rs{ font-size:13pt; font-weight:bold; color:#14506a; }
@@ -40319,7 +40375,7 @@ function licDeclaracaoUnificadaHtml(l, local){
       .quadro{ border:1px solid #999; padding:8px 12px; margin:10px 0 12px; line-height:1.6; }
       .quadro b{ font-weight:bold; }
       .quadro .t{ font-weight:bold; margin-bottom:2px; }
-      .it{ margin:0 0 6px; text-align:justify; }
+      .it{ margin:0 0 8px; text-align:justify; page-break-inside:avoid; }
       .ass{ text-align:center; margin-top:36px; page-break-inside:avoid; }
       .ass .linha{ border-top:1.3px solid #000; width:52%; margin:0 auto 4px; }
       .ass .nome{ font-weight:bold; }
@@ -70872,7 +70928,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '07/12/2026 16:44';
+const SISTEMA_VERSAO = '07/12/2026 17:12';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
