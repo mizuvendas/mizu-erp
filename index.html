@@ -45654,8 +45654,9 @@ AS TRÊS REGRAS QUE NÃO SE QUEBRAM
 1. Um item do edital = um item do JSON. Se o edital tem 12, o JSON tem 12.
    Nunca agrupe, nunca pule, nunca resuma a descrição: ela vai impressa na
    minha proposta.
-2. Todo item leva "exigencias" (a lista numerada de características que o
-   edital pede) e "produtos" (o que você achou à venda). Item sem essas
+2. Todo item leva "exigencias" (a lista numerada de características DO
+   PRODUTO que o edital pede, mais a garantia; entrega, frete, tributos e
+   substituição NÃO entram aí) e "produtos" (o que você achou à venda). Item sem essas
    duas listas não me serve.
 3. Ficha técnica omissa NÃO é "atende" — é "A_CONFIRMAR". Uma única
    característica que não bate me desclassifica a proposta inteira. Prefiro
@@ -46262,9 +46263,12 @@ function licTextoLeituraParaIA(l){
 '   na minha proposta. Copie a descrição INTEIRA, como está no edital.',
 '2. Traga quantidade, unidade e valor unitário estimado de cada item. Se o',
 '   edital não traz valor, deixe 0 e diga em "editalSilente".',
-'3. Em "exigencias", uma linha por característica exigida (medida,',
-'   capacidade, material, cor, voltagem, norma, embalagem...). Muita',
-'   exigência está solta no termo de referência, fora da tabela: junte tudo.',
+'3. Em "exigencias", uma linha por característica DO PRODUTO (medida,',
+'   capacidade, material, cor, voltagem, norma, embalagem do produto...)',
+'   e a garantia. Muita exigência está solta no termo de referência, fora',
+'   da tabela: junte tudo. NÃO ponha em "exigencias" prazo, local ou',
+'   horário de entrega, frete, tributos, seguro, despesas, reparo ou',
+'   substituição: isso é regra do contrato e vai nos dados da dispensa.',
 '4. Se a tabela diz uma coisa e o termo de referência outra (quantidade,',
 '   medida), não escolha: registre as duas em "contradicoes".',
 '5. Em "pareceEscritoPara", diga se as exigências parecem copiadas da ficha',
@@ -48049,10 +48053,21 @@ function licFaltaModelosHtml(l){
    Linhas = exigências do edital; colunas = produtos sugeridos para o
    item; no cruzamento, atende / não atende / a confirmar com a
    observação. Embaixo: se cabe no teto e o botão de escolher. */
+// Exigência que é regra de contrato (entrega, frete, tributos, troca), não
+// característica do produto. Garantia sempre fica.
+function licExigenciaDoProduto(e){
+  const s = String(e||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  if(!s.trim()) return true;
+  if(/garantia/.test(s)) return true;
+  return !/(entreg|frete|tribut|imposto|encargo|despesa|\bseguros?\b|reparo|substitui(cao|coes|r|do|dos|da|das)\b|\bhorario|dias uteis|nota fiscal|descarreg|recebimento|almoxarifado|pagamento)/.test(s);
+}
+
 function licQuadroSugestoesHtml(l, item, doItem, exigencias, nums){
   if(!doItem.length) return '';
   const linhasExig = exigencias.length ? exigencias
     : (doItem[0].veredictos||[]).map((v,i)=>'exigência '+(i+1));
+  // guarda o índice original: o veredicto da IA vem pela posição
+  const visiveis = linhasExig.map((e,i)=>({e,i})).filter(x=>licExigenciaDoProduto(x.e));
   const veredicto = (m, i)=> (m.veredictos||[]).find(x=>Number(x.exigencia)===i+1) || (m.veredictos||[])[i] || null;
   const rotulo = { atende:'✅ Atende', naoatende:'❌ Não atende', confirmar:'⚠️ A confirmar' };
   const ehEscolhido = (m)=> item && item.marca && Number(item.modeloEscolhido) === l.comparacao.modelos.indexOf(m);
@@ -48070,8 +48085,8 @@ function licQuadroSugestoesHtml(l, item, doItem, exigencias, nums){
     </th>`;
   }).join('');
 
-  const corpo = linhasExig.map((e,i)=>`<tr>
-    <td><b>${i+1}.</b> ${escapeHtml(typeof e==='string'?e:'')}</td>
+  const corpo = visiveis.map(({e,i},k)=>`<tr>
+    <td><b>${k+1}.</b> ${escapeHtml(typeof e==='string'?e:'')}</td>
     ${doItem.map(m=>{
       const v = veredicto(m, i);
       const cl = v ? licVeredictoClasse(v.situacao) : 'confirmar';
@@ -48356,7 +48371,7 @@ licNumDireto(item.teto)>0
   : '',
 ``,
 `EXIGÊNCIAS:`,
-...((item.exigencias||[]).map((e,i)=>`${i+1}. ${e}`)),
+...((item.exigencias||[]).map((e,i)=>({e,i})).filter(x=>licExigenciaDoProduto(x.e)).map(x=>`${x.i+1}. ${x.e}`)),
 ``,
 jaVistos.length ? `JÁ PESQUISADOS — não repita estes:` : '',
 ...jaVistos.map(m=>{
@@ -71649,7 +71664,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '08/12/2026 15:42';
+const SISTEMA_VERSAO = '08/12/2026 19:13';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
