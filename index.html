@@ -39058,6 +39058,22 @@ function licInjetarEstilo(){
   details.lic-sec[open] > summary::before{content:'▾';}
   details.lic-sec > summary small{font-weight:400;color:var(--ink-soft);font-size:12px;}
   details.lic-sec > .corpo{padding:0 16px 14px;}
+  .lic-abas-proc{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 12px;border-bottom:2px solid var(--border);}
+  .lic-aba-p{background:none;border:none;border-bottom:3px solid transparent;margin-bottom:-2px;padding:9px 14px;font-size:13.5px;font-weight:600;color:var(--ink-soft);cursor:pointer;font-family:inherit;}
+  .lic-aba-p:hover{color:var(--ink);}
+  .lic-aba-p.on{color:var(--primary);border-bottom-color:var(--primary);}
+  .lic-quadro-edital{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;}
+  .lic-quadro-edital .qd{border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;background:#fff;}
+  .lic-quadro-edital .qd.largo{grid-column:span 2;}
+  .lic-quadro-edital .qd small{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:3px;}
+  .lic-quadro-edital .qd b{display:block;font-size:13.5px;line-height:1.4;word-break:break-word;}
+  .lic-quadro-edital .qd span{display:block;font-size:12.5px;line-height:1.45;}
+  .lic-quadro-edital .qd i{display:block;font-style:normal;font-size:11px;color:var(--ink-faint);margin-top:3px;}
+  .lic-quadro-edital .qd.aviso{background:var(--warning-soft);border-color:#E8C98A;}
+  .lic-quadro-edital .qd.aviso span{color:var(--warning);font-weight:600;}
+  .lic-quadro-edital .qd.neutro{background:#F7F9FA;}
+  .lic-lista-itens .lin.fora{opacity:.55;}
+  @media (max-width:640px){ .lic-quadro-edital .qd.largo{grid-column:auto;} }
   `;
   document.head.appendChild(st);
 }
@@ -39827,17 +39843,17 @@ function licVoltarLista(){
    casamento por palavra solta erra. */
 const LIC_DOCS_PADRAO = [
   { id:'rfb',   nome:'Certidão conjunta RFB / PGFN (federal)', vence:true,
-    termos:['rfb','pgfn','receita federal','divida ativa da uniao','fazenda federal','tributos federais','conjunta negativa','certidao conjunta','regularidade fiscal federal'] },
+    termos:['rfb','pgfn','receita federal','divida ativa da uniao','fazenda federal','fazendas federal','fazenda nacional','tributos federais','conjunta negativa','certidao conjunta','regularidade fiscal federal','seguridade social','inss','contribuicoes previdenciarias','contribuicoes sociais','fazenda publica federal'] },
   { id:'fgts',  nome:'CRF — FGTS',                             vence:true,
-    termos:['fgts','crf','fundo de garantia','seguridade social','caixa economica','regularidade do fgts'] },
+    termos:['fgts','f g t s','crf','fundo de garantia','tempo de servico','caixa economica','regularidade do fgts','certificado de regularidade do fgts'] },
   { id:'cndt',  nome:'CNDT — Justiça do Trabalho',             vence:true,
-    termos:['cndt','justica do trabalho','trabalhista','debitos trabalhistas','tst'] },
+    termos:['cndt','justica do trabalho','trabalhista','trabalhistas','debitos trabalhistas','tst','inexistencia de debitos inadimplidos'] },
   { id:'est',   nome:'Certidão estadual',                      vence:true,
     termos:['estadual','fazenda estadual','sefaz','icms','tributos estaduais'] },
   { id:'mun',   nome:'Certidão municipal',                     vence:true,
     termos:['municipal','fazenda municipal','prefeitura','iss','tributos municipais'] },
   { id:'falen', nome:'Certidão de falência / concordata',      vence:true,
-    termos:['falencia','concordata','recuperacao judicial','distribuidor','cartorio distribuidor','insolvencia civil'] },
+    termos:['falencia','concordata','recuperacao judicial','recuperacao extrajudicial','distribuidor','cartorio distribuidor','insolvencia civil','feitos de falencia'] },
   { id:'contrato', nome:'Contrato social e alterações',        vence:false,
     termos:['contrato social','ato constitutivo','estatuto','registro comercial','requerimento de empresario','consolidado','alteracao contratual','instrumento de constituicao'] },
   { id:'cnpj',  nome:'Cartão CNPJ',                            vence:false,
@@ -39919,6 +39935,68 @@ function licTextoCru(txt){
     .toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 }
 
+/* 08/12/2026: "às vezes a gente tem a certidão e no edital está escrito
+   diferente, e ele acha que não temos". Os documentos que ELA criou na
+   pasta não tinham apelido nenhum. Aqui: pelo nome que ela deu, o sistema
+   reconhece o tipo de documento e ganha os nomes que os editais usam. */
+const LIC_DOCS_APELIDOS = [
+  { rx:/simples|me\s*\/?\s*epp|microempresa|pequeno porte|enquadramento|porte|simplificada|juceg|junta comercial/i,
+    termos:['simples nacional','optante pelo simples','enquadramento','microempresa','empresa de pequeno porte','me epp','me ou epp','certidao simplificada','junta comercial','juceg','porte da empresa','lei complementar 123','lc 123','condicao de me'] },
+  { rx:/balan[cç]o|demonstra[cç][oõ]es cont|cont[aá]be/i,
+    termos:['balanco patrimonial','balanco','demonstracoes contabeis','demonstracoes financeiras','indices contabeis','liquidez geral','qualificacao economico financeira','dre'] },
+  { rx:/alvar[aá]|licen[cç]a de funcionamento/i,
+    termos:['alvara','licenca de funcionamento','alvara de localizacao','alvara de funcionamento','licenca sanitaria'] },
+  { rx:/atestado|capacidade t[eé]cnica/i,
+    termos:['atestado de capacidade tecnica','atestado de capacidade','capacidade tecnica','qualificacao tecnica','atestado de fornecimento','atestados de desempenho'] },
+  { rx:/procura[cç][aã]o|credenciamento/i,
+    termos:['procuracao','credenciamento','instrumento de mandato','carta de credenciamento','instrumento publico ou particular'] },
+  { rx:/\bcrc\b|contador|contabilidade/i,
+    termos:['crc','conselho regional de contabilidade','regularidade do contador','regularidade profissional do contador'] },
+  { rx:/banc[aá]ri|conta corrente/i,
+    termos:['dados bancarios','conta bancaria','conta corrente','domicilio bancario'] },
+  { rx:/xxxiii|menor|infantil/i,
+    termos:['inciso xxxiii','xxxiii','menores de 18','menor de dezoito','trabalho noturno','trabalho infantil','menor aprendiz','menores de dezesseis'] },
+  { rx:/conhecimento|aceita[cç][aã]o/i,
+    termos:['pleno conhecimento','aceitacao das condicoes','aceitacao das regras','ciencia das condicoes','concordancia com as condicoes'] },
+  { rx:/pcd|defici[eê]ncia|reserva de cargos/i,
+    termos:['reserva de cargos','pessoa com deficiencia','pcd','reabilitado da previdencia'] },
+  { rx:/impeditiv|superveniente/i,
+    termos:['fato impeditivo','fatos impeditivos','fato superveniente','inexistencia de fato'] },
+  { rx:/idoneidade|inid[oô]ne/i,
+    termos:['idoneidade','inidoneidade','inidoneo','impedido de licitar','suspensa de licitar'] }
+];
+/* termo que foi parar no documento errado nas pastas antigas */
+const LIC_DOCS_TERMOS_TIRADOS = { fgts:['seguridade social'] };
+function licTermosDoDoc(d){
+  const tirar = new Set(LIC_DOCS_TERMOS_TIRADOS[d.id] || []);
+  const padrao = (LIC_DOCS_PADRAO.find(x=>x.id===d.id) || {}).termos || [];
+  const doNome = LIC_DOCS_APELIDOS.filter(a=>a.rx.test(String(d.nome||''))).reduce((s,a)=>s.concat(a.termos), []);
+  return [...new Set([].concat(d.termos||[], padrao, doNome))].filter(t=>!tirar.has(t));
+}
+/* um pedido que junta vários documentos ("Fazendas Federal, Estadual e
+   Municipal") precisa de todos — devolve a lista das certidões fiscais */
+const LIC_DOCS_FISCAIS = ['rfb','fgts','cndt','est','mun'];
+function licDocsDaPasta(nomeNoEdital){
+  const um = licDocDaPasta(nomeNoEdital);
+  const cru = licTextoCru(nomeNoEdital);
+  if(!cru) return um ? [um] : [];
+  const fiscais = licDocs().filter(d=>LIC_DOCS_FISCAIS.includes(d.id) && licTermosDoDoc(d).some(t=>{
+    const termo = licTextoCru(t); return termo && new RegExp('(^| )'+termo+'( |$)').test(cru); }));
+  /* "estadual" de "inscrição estadual" não conta como certidão estadual */
+  const reais = fiscais.filter(d=>!(d.id==='est' && /inscricao estadual|cadastro de contribuintes/.test(cru) && !/fazenda|tributos|debitos|regularidade/.test(cru)));
+  if(reais.length >= 2) return reais;
+  return um ? [um] : [];
+}
+/* o pior estado entre os documentos do pedido */
+function licEstadoPedido(nomeNoEdital){
+  const ds = licDocsDaPasta(nomeNoEdital);
+  if(!ds.length) return { temos:false, motivo:'nao', docs:[] };
+  const estados = ds.map(d=>({ d, e: licEstadoDoc(d) }));
+  const ruim = estados.find(x=>!x.e.temos);
+  if(!ruim) return { temos:true, docs:ds };
+  return { temos:false, docs:ds, motivo: ruim.d.arquivo ? 'validade' : 'nao', estado: ruim.e.estado, doc: ruim.d };
+}
+
 function licDocDaPasta(nomeNoEdital){
   const cru = licTextoCru(nomeNoEdital);
   if(!cru) return null;
@@ -39929,12 +40007,13 @@ function licDocDaPasta(nomeNoEdital){
     /* 1) o termo com que o edital chama este documento. Expressão longa
        vale mais que palavra solta — "contrato social" ganha de "cnpj"
        numa frase que tem os dois. */
-    (d.termos||[]).forEach(t=>{
+    licTermosDoDoc(d).forEach(t=>{
       const termo = licTextoCru(t);
       if(!termo) return;
       const achou = new RegExp('(^| )'+termo.replace(/ /g,' ')+'( |$)').test(cru);
       if(!achou) return;
-      const pontos = 1 + termo.length/100;   // termo mais específico ganha
+      /* 'seguridade social' sozinha é a certidão federal; junto com outro termo, perde */
+      const pontos = termo === 'seguridade social' ? 1 : 1 + termo.length/100;   // termo mais específico ganha
       if(pontos > melhorPontos){ melhorPontos = pontos; melhor = d; }
     });
 
@@ -41936,9 +42015,9 @@ function licAnaliseDados(l){
     const teto = licNumDireto(it.teto);
     const venc = it.vencedor || {};
     return {
-      n: i+1,
+      n: Number(it.numero)||i+1,
       id: it.id,
-      nome: it.descricaoProposta || it.descricao || `Item ${i+1}`,
+      nome: it.descricaoProposta || it.descricao || `Item ${Number(it.numero)||i+1}`,
       ganhamos: it.ganhamos,
       vencedorUnit: licNumDireto(venc.precoUnit),
       vencedorTotal: licNumDireto(venc.precoUnit) * Math.max(1, licNumDireto(it.qtd)||1),
@@ -44030,7 +44109,7 @@ function licCartaoPerdida(l){
               const nosso = licPrecoUnit(it);
               const dif = (venc>0 && nosso>0) ? ((nosso/venc)-1)*100 : null;
               return `<tr>
-                <td>${String(i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,50))}</td>
+                <td>${String(Number(it.numero)||i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,50))}</td>
                 <td class="num">${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}</td>
                 <td class="num">${nosso>0?fmtMoney(nosso):'—'}</td>
                 <td class="num" style="color:var(--negative);">${venc>0?fmtMoney(venc):'—'}</td>
@@ -44439,7 +44518,7 @@ function licResultado(id, resultado){
                 const nosso = licPrecoUnit(it);
                 const v = it.vencedor || {};
                 return `<tr>
-                  <td>${String(i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}</td>
+                  <td>${String(Number(it.numero)||i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}</td>
                   <td class="num">${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}</td>
                   <td class="num" style="font-family:var(--font-num);">${nosso>0?fmtMoney(nosso):'—'}</td>
                   <td class="num" style="width:130px;">
@@ -44571,7 +44650,7 @@ function licResultadoParcial(l){
                 <td style="text-align:center;">
                   <input type="checkbox" data-parcial-ganhou="${it.id}" ${marcado?'checked':''}
                     style="width:18px;height:18px;cursor:pointer;"></td>
-                <td>${String(i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}
+                <td>${String(Number(it.numero)||i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}
                   ${it.marca?`<div style="font-size:11px;color:var(--ink-faint);">${escapeHtml(it.marca)}</div>`:''}</td>
                 <td class="num">${qtd} ${escapeHtml(it.unidade||'UND')}</td>
                 <td class="num" style="font-family:var(--font-num);">${nosso>0?fmtMoney(nosso):'—'}</td>
@@ -45180,34 +45259,69 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
   };
   const sit = itens.map(situacao);
   const comProduto = sit.filter(s=>s.cl==='ok').length;
+  /* 08/12/2026: os itens marcados "sem interesse" continuam na lista, apagados,
+     com o botão de voltar a participar */
+  const fora = (l.itensNaoParticipa||[]).map(Number).filter(n=>!itens.some(it=>Number(it.numero)===n)).map(n=>{
+    const g = (l.itensGuardados||{})[n];
+    const e = g ? null : licItensEdital(l).find(x=>x.n===n);
+    return { n, descricao: g ? (g.descricao||g.descricaoProposta||'') : (e ? e.descricao : ''),
+             qtd: g ? licNumDireto(g.qtd) : (e ? e.qtd : 1), unidade: g ? g.unidade : (e ? e.unidade : 'UND') };
+  });
+  const linhas = itens.map((it,i)=>({ it, s: sit[i], n: sit[i].num }))
+    .concat(fora.map(f=>({ fora: f, n: f.n })))
+    .sort((a,b)=>a.n-b.n);
   const docs = (l.documentosHabilitacao||[]).length;
-  const faixa = licFaixaEnvio(l);
   const qtdTxt = (it)=>{ const q = licNumDireto(it.qtd)||1, t = licNumDireto(it.teto);
     if(!(t>0)) return ' · teto não informado';
     return ` · teto ${fmtMoney(t)}${q>1?` (${q} × ${fmtMoney(t/q)})`:''}`; };
-  const sec =(titulo, sub, corpo, aberto, id)=>`
-    <details class="lic-sec"${aberto?' open':''}${id?` id="${id}"`:''}>
-      <summary>${titulo} ${sub?`<small>${sub}</small>`:''}</summary>
-      <div class="corpo">${corpo}</div>
-    </details>`;
 
-  return `
+  const aba = licAbaProcessoAtual(l);
+  const abas = [
+    ['arquivos', `📄 Arquivos (${arqs.length})`],
+    ['ia', '🤖 Pergunta para a IA'],
+    ['analise', '📋 Análise'],
+    ['habilitacao', `📑 Habilitação (${docs})`],
+    ['exigencias', '📐 Exigências']
+  ];
+  const painel = (id, corpo, extraId)=>`<div class="lic-aba-painel" data-aba="${id}"${extraId?` id="${extraId}"`:''} style="${aba===id?'':'display:none;'}">${corpo}</div>`;
+  const avisoNaoLeu = licAvisoNaoLeu(l);
+
+  const analise = `
     <div class="card" style="padding:14px 16px;">
       <div class="lic-resumo">
         <div class="bx"><small>Prazo</small><b class="${prazo.classe||''}">${escapeHtml(prazo.texto||'—')}</b></div>
         <div class="bx"><small>Valor do edital</small><b>${valor>0?fmtMoney(valor):'—'}</b></div>
         <div class="bx"><small>Itens com produto</small><b>${comProduto} de ${itens.length}</b>
-          <span>${itens.length-comProduto ? `${itens.length-comProduto} ainda sem produto bom` : 'todos com produto'}</span></div>
+          <span>${itens.length-comProduto ? `${itens.length-comProduto} ainda sem produto bom` : 'todos com produto'}${fora.length?` · ${fora.length} sem interesse`:''}</span></div>
         <div class="bx"><small>Documentos</small><b>${docs}</b><span>exigidos na habilitação</span></div>
       </div>
-      <div style="margin-top:10px;">${faixa}</div>
+    </div>
+
+    ${/lic-doc falta/.test(avisoNaoLeu) ? avisoNaoLeu : ''}
+
+    <div class="card" style="padding:14px 16px;">
+      <h3 style="margin:0 0 10px;">O que importa no edital</h3>
+      ${licQuadroEditalHtml(l)}
+      <details class="lic-sec" style="margin:12px 0 0;">
+        <summary>Ver tudo o que o edital diz <small>com a fonte de cada campo, e-mails, riscos, corrigir à mão</small></summary>
+        <div class="corpo">${licLeituraHtml(l)}</div>
+      </details>
     </div>
 
     <div class="card" style="padding:12px 16px;">
       <h3 style="margin:0 0 4px;">Itens da dispensa</h3>
-      <p class="help-text" style="margin:0 0 6px;">Para cada item: <b>Pesquisar produto</b> copia um pedido curto para a mesma conversa da IA; <b>Ver sugestões</b> abre o quadro do que ela achou.</p>
-      ${itens.length ? `<div class="lic-lista-itens">
-        ${itens.map((it,i)=>{ const s = sit[i]; return `
+      <p class="help-text" style="margin:0 0 6px;"><b>Pesquisar produto</b> copia um pedido curto para a mesma conversa da IA; <b>Ver sugestões</b> abre o quadro do que ela achou. Não vai participar de um item? <b>✕ Sem interesse</b> — ele sai da proposta, e a proposta mantém o número do edital nos outros.</p>
+      ${linhas.length ? `<div class="lic-lista-itens">
+        ${linhas.map(x=>{
+          if(x.fora){ const f = x.fora; return `
+          <div class="lin fora">
+            <span class="num">${String(f.n).padStart(2,'0')}</span>
+            <div class="desc">${escapeHtml(String(f.descricao||'').slice(0,110))}${String(f.descricao||'').length>110?'…':''}
+              <small>${f.qtd||1} ${escapeHtml(f.unidade||'UND')}</small></div>
+            <span class="pilula falta">sem interesse</span>
+            <div class="bts"><button class="btn btn-sm" onclick="licParticiparItem('${l.id}',${f.n})">↩ Participar</button></div>
+          </div>`; }
+          const it = x.it, s = x.s; return `
           <div class="lin">
             <span class="num">${String(s.num).padStart(2,'0')}</span>
             <div class="desc">${escapeHtml(String(it.descricao||it.descricaoProposta||'').slice(0,110))}${String(it.descricao||'').length>110?'…':''}
@@ -45216,20 +45330,73 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
             <div class="bts">
               ${s.ms.length?`<button class="btn btn-sm ${it.marca?'':'btn-primary'}" data-sug-item="${s.num}" onclick="licAbrirSugestoes('${l.id}',${s.num})">🔍 Ver sugestões (${s.ms.length})</button>`:''}
               <button class="btn btn-sm ${s.ms.length?'':'btn-primary'}" onclick="licPesquisarItem('${l.id}',${s.num})">🔎 ${s.ms.length?'Pesquisar mais':'Pesquisar produto'}</button>
+              <button class="btn btn-sm" title="Não vou participar deste item" onclick="licNaoParticiparItem('${l.id}',${s.num})">✕ Sem interesse</button>
             </div>
           </div>`; }).join('')}
-      </div>` : `<p class="help-text">A resposta da IA veio sem itens. Abra "Pergunta para a IA" abaixo e peça de novo com <b>Ler o edital</b>.</p>`}
+      </div>` : `<p class="help-text">A resposta da IA veio sem itens. Abra a aba "Pergunta para a IA" e peça de novo com <b>Ler o edital</b>.</p>`}
       ${licFaltaModelosHtml(l)}
-    </div>
+    </div>`;
 
-    ${sec('📄 Arquivos do edital', `${arqs.length} arquivo${arqs.length===1?'':'s'}`, arquivosHtml, false)}
-    ${sec('🤖 Pergunta para a IA', 'copiar a pergunta, ver o texto, contexto fixo, colar a resposta', licChatGptHtml(l), false, 'lic-sec-ia')}
-    ${sec('📋 O que o edital diz', 'envio, prazos, validade, entrega', faixa ? licLeituraHtml(l).replace(faixa, '') : licLeituraHtml(l), false)}
-    ${sec('📑 Habilitação', `${docs} documento${docs===1?'':'s'}`, licResumoHabilitacao(l), false)}
-    ${sec('📐 Exigências de cada item', 'o texto completo do edital, item por item', licExigenciasHtml(l), false)}
+  return `
+    <div class="lic-abas-proc" role="tablist">
+      ${abas.map(([id, rot])=>`<button class="lic-aba-p${aba===id?' on':''}" data-aba-bt="${id}" onclick="licIrAbaProcesso('${l.id}','${id}')">${rot}</button>`).join('')}
+    </div>
+    ${painel('arquivos', `<div class="card" style="padding:14px 16px;">${arquivosHtml}</div>`)}
+    ${painel('ia', `<div class="card" style="padding:14px 16px;">${licChatGptHtml(l)}</div>`, 'lic-sec-ia')}
+    ${painel('analise', analise)}
+    ${painel('habilitacao', `<div class="card" style="padding:14px 16px;">${licResumoHabilitacao(l)}</div>`)}
+    ${painel('exigencias', `<div class="card" style="padding:14px 16px;">${licExigenciasHtml(l)}</div>`)}
   `;
 }
-/* ---- leitura automática (palavras-chave, sem IA, sem custo) ---- */
+
+/* aba aberta em cada dispensa (só na memória); quando chega resposta nova
+   da IA, volta pra Análise */
+let licAbaProc = {};
+function licAbaProcessoAtual(l){
+  const a = licAbaProc[l.id];
+  return ['arquivos','ia','analise','habilitacao','exigencias'].includes(a) ? a : 'analise';
+}
+function licIrAbaProcesso(id, aba){
+  licAbaProc[id] = aba;
+  document.querySelectorAll('.lic-aba-painel').forEach(p=>{ p.style.display = p.dataset.aba===aba ? '' : 'none'; });
+  document.querySelectorAll('.lic-abas-proc .lic-aba-p').forEach(b=>b.classList.toggle('on', b.dataset.abaBt===aba));
+}
+
+/* 08/12/2026: "o que o edital diz" em quadradinhos curtos, no começo.
+   O que não veio fica amarelo; o texto inteiro fica em "Ver tudo". */
+function licQuadroEditalHtml(l){
+  const leitura = l.leitura || {}, fontes = l.fontes || {};
+  const silente = new Set(l.editalSilente || []), naoLeu = new Set(l.naoLi || []);
+  const env = licParaOndeVai(l) || {};
+  const curto = (v, n)=>{ const s = String(v||'').trim(); return s.length > n ? s.slice(0, n-1)+'…' : s; };
+  const caixa = (rot, id, valor, extra, largo)=>{
+    const v = valor !== undefined ? valor : leitura[id];
+    let corpo, cl = 'ok';
+    if(v){ corpo = `<b title="${escapeAttr(String(v))}">${escapeHtml(curto(v, 110))}</b>`; }
+    else if(id && silente.has(id)){ cl = 'neutro'; corpo = '<span>o edital não exige</span>'; }
+    else if(id && naoLeu.has(id)){ cl = 'aviso'; corpo = '<span>a IA não leu esta parte — confira</span>'; }
+    else { cl = 'aviso'; corpo = '<span>não achei — confira no edital</span>'; }
+    return `<div class="qd ${cl}${largo?' largo':''}"><small>${rot}</small>${corpo}${extra||''}${id && fontes[id] ? `<i>${escapeHtml(curto(fontes[id], 60))}</i>` : ''}</div>`;
+  };
+  const email = env.email || leitura.emailProposta || '';
+  const envio = [leitura.meioEnvio || env.portal || '', email].filter(Boolean).join(' · ');
+  const copiar = email ? `<button class="btn btn-sm" style="margin-top:6px;" onclick="licCopiarNaMao(${JSON.stringify(email).replace(/"/g,'&quot;')});showToast('E-mail copiado.','success');">📋 Copiar e-mail</button>` : '';
+  const obs = [].concat((l.riscos||[]).map(r=>r.risco), (l.contradicoes||[]).map(c=>'Contradição: '+c.assunto)).filter(Boolean);
+  return `<div class="lic-quadro-edital">
+    ${caixa('Critério de julgamento', 'criterio')}
+    ${caixa('Por onde envia a proposta', 'meioEnvio', envio || undefined, copiar, true)}
+    ${caixa('E-mail de dúvidas', 'emailEsclarecimento')}
+    ${caixa('Limite para envio', 'dataHoraLimite', (()=>{ const v = String(leitura.dataHoraLimite||'');
+        const m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+        return m ? `${m[3]}/${m[2]}/${m[1]}${m[4]?` às ${m[4]}:${m[5]}`:''}` : (v || undefined); })())}
+    ${caixa('Validade da proposta', 'validade')}
+    ${caixa('Prazo de entrega', 'prazoEntrega')}
+    ${caixa('Prazo de pagamento', 'prazoPagamento')}
+    ${caixa('Local de entrega', 'localEntrega', undefined, '', true)}
+    ${caixa('Exige amostra?', 'exigeAmostra')}
+    ${obs.length ? `<div class="qd neutro largo"><small>Observações</small><span>${obs.slice(0,3).map(o=>escapeHtml(curto(o, 120))).join('<br>')}${obs.length>3?`<br>e mais ${obs.length-3} em "Ver tudo"`:''}</span></div>` : ''}
+  </div>`;
+}/* ---- leitura automática (palavras-chave, sem IA, sem custo) ---- */
 /* =========================================================
    LEITURA DO EDITAL
 
@@ -46838,6 +47005,7 @@ function licTituloNaoBate(m){
 }
 
 function licContarOQueFaltou(l, dado, itensIA, modelos, ehContinuacao){
+  if(!ehContinuacao && typeof licAbaProc === 'object') delete licAbaProc[l.id];
   if(ehContinuacao) return;
   if(!itensIA.length && !modelos.length) return;
 
@@ -46855,14 +47023,17 @@ function licContarOQueFaltou(l, dado, itensIA, modelos, ehContinuacao){
   /* a própria IA pode ter avisado que não pesquisou */
   const disse = dado.pesquiseiNaWeb;
   const naoPesquisou = disse === false || disse === 'false' || disse === 'nao' || disse === 'não';
-  if(naoPesquisou){
+  /* 08/12/2026: no modo "Ler o edital" é normal vir sem produto — a pesquisa é item por item */
+  const semPesquisaPedida = licModoPergunta(l) !== 'completo' && modelos.length === 0;
+  if(naoPesquisou && !semPesquisaPedida){
     faltas.push({ grave:true,
       texto:'A IA disse que <b>não pesquisou na internet</b>'
         + (dado.porqueNaoPesquisei?`: “${escapeHtml(String(dado.porqueNaoPesquisei))}”`:'.'),
       como:'No Gemini, ligue a busca na web e mande o mesmo texto de novo. No ChatGPT, use um modelo com navegação.' });
   }
 
-  if(temItens && modelos.length === 0 && !naoPesquisou){
+  if(semPesquisaPedida){ /* sem aviso de produto */ }
+  else if(temItens && modelos.length === 0 && !naoPesquisou){
     faltas.push({ grave:true,
       texto:`Vieram <b>${itensIA.length} ite${itensIA.length===1?'m':'ns'} e nenhum produto</b>.`,
       como:'A IA leu o edital mas não pesquisou. Peça de novo, só os produtos, pelo botão “Pedir mais opções” de cada item.' });
@@ -47336,16 +47507,20 @@ function licResumoHabilitacao(l){
     return `<div class="help-text" style="margin-top:0;">O edital ainda não foi lido. A lista aparece aqui
       assim que a resposta do ChatGPT chegar — e a pasta completa fica na montagem da proposta.</div>`;
   }
-  const faltando = pedidos.filter(d=>{
-    const c = licDocDaPasta(d.documento);
-    return !c || !licEstadoDoc(c).temos;
-  });
+  /* 08/12/2026: mesmo critério da montagem da proposta — documento da
+     pasta (com os apelidos), escolhido à mão ou declaração que o sistema
+     gera. E guardado-mas-sem-validade aparece separado de "não temos". */
+  const sit = pedidos.map(d=>({ d, s: licSituacaoPedido(l, d) }));
+  const faltando = sit.filter(x=>!x.s.temos).map(x=>x.d);
+  const semValidade = sit.filter(x=>!x.s.temos && x.s.motivo==='validade');
+  const naoTemos = sit.filter(x=>!x.s.temos && x.s.motivo!=='validade');
   const temos = pedidos.length - faltando.length;
   return `
     <div class="lic-res ${faltando.length?'nao':'ok'}">
       ${faltando.length
         ? `<b>Faltam ${faltando.length} de ${pedidos.length} documentos.</b>
-           <div style="margin-top:4px;">${faltando.slice(0,4).map(d=>escapeHtml(d.documento.slice(0,64))).join(' · ')}${faltando.length>4?` e mais ${faltando.length-4}`:''}</div>
+           ${naoTemos.length?`<div style="margin-top:4px;"><b>Não estão na pasta:</b> ${naoTemos.slice(0,4).map(x=>escapeHtml(x.d.documento.slice(0,64))).join(' · ')}${naoTemos.length>4?` e mais ${naoTemos.length-4}`:''}</div>`:''}
+           ${semValidade.length?`<div style="margin-top:4px;"><b>Guardados, mas ${semValidade.length===1?'precisa':'precisam'} de atenção:</b> ${semValidade.slice(0,4).map(x=>escapeHtml(x.d.documento.slice(0,48))+' ('+escapeHtml(x.s.estado||'')+')').join(' · ')}</div>`:''}
            <div style="margin-top:6px;">Dá pra resolver — a lista completa e as declarações ficam na montagem da proposta.</div>`
         : `✓ Você tem os ${pedidos.length} documentos que este edital pede.`}
     </div>
@@ -47367,12 +47542,10 @@ function licAbrirExigenciaDocs(id){
   if(antigo) antigo.remove();
 
   const linhas = pedidos.map((d,i)=>{
-    const daPasta = licDocDaPasta(d.documento);
-    const e = daPasta ? licEstadoDoc(daPasta) : null;
-    const classe = !daPasta ? 'falta' : e.classe;
-    const situacao = !daPasta ? 'não está na sua pasta'
-                   : e.temos ? `você tem — ${e.estado}`
-                   : `você guarda esta, mas ${e.estado}`;
+    const s = licSituacaoPedido(l, d);
+    const daPasta = s.doc || null;
+    const classe = s.temos ? (s.classe || 'ok') : (daPasta ? 'aviso' : 'falta');
+    const situacao = s.texto;
     return `<div class="lic-doc ${classe}" style="display:block;">
       <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;">
         <div style="flex:1;min-width:230px;">
@@ -47388,10 +47561,7 @@ function licAbrirExigenciaDocs(id){
     </div>`;
   }).join('');
 
-  const faltam = pedidos.filter(d=>{
-    const c = licDocDaPasta(d.documento);
-    return !c || !licEstadoDoc(c).temos;
-  }).length;
+  const faltam = pedidos.filter(d=>!licSituacaoPedido(l, d).temos).length;
 
   const m = document.createElement('div');
   m.className = 'modal-overlay open';
@@ -47465,6 +47635,25 @@ function licDeclaracaoQueResolve(l, nomeNoEdital){
      enquadramento" e "comprovação" também são, na prática */
   if(!/declarac|declaro|prova de|comprovac|atestad[oa] de que/.test(cru) && achou.id!=='menor') return null;
   return (licModelosDeclaracao(l) || []).find(m=>m.id===achou.id) || null;
+}
+
+/* 08/12/2026: a situação de UM pedido do edital, para a análise. */
+function licSituacaoPedido(l, d){
+  const nome = (d && d.documento) || '';
+  const r = licResolverExigencia(l, d);
+  if(r.tipo === 'declaracao') return { temos:true, classe:'ok', texto:'o sistema gera esta declaração na proposta' };
+  if(r.tipo === 'escolhido' || r.tipo === 'pasta'){
+    /* pedido que junta várias certidões: precisa de todas */
+    const varios = r.tipo === 'pasta' ? licDocsDaPasta(nome) : [r.doc];
+    const docs = varios.length ? varios : [r.doc];
+    const ruim = docs.map(x=>({ x, e: licEstadoDoc(x) })).find(y=>!y.e.temos);
+    const nomes = docs.map(x=>x.nome).join(' + ');
+    if(!ruim) return { temos:true, classe: licEstadoDoc(docs[0]).classe, doc: docs[0],
+      texto: `você tem — ${nomes}${docs.length===1?' · '+licEstadoDoc(docs[0]).estado:''}` };
+    return { temos:false, doc: ruim.x, motivo: ruim.x.arquivo ? 'validade' : 'nao', estado: ruim.e.estado,
+      texto: ruim.x.arquivo ? `você guarda "${ruim.x.nome}", mas ${ruim.e.estado}` : `falta "${ruim.x.nome}" na sua pasta` };
+  }
+  return { temos:false, motivo:'nao', texto:'não está na sua pasta' };
 }
 
 function licResolverExigencia(l, d){
@@ -47779,7 +47968,7 @@ function licAtualizarModalSugestoes(){
   const mesmoItem = m.dataset.foco === String(licItemFoco);
   m.dataset.foco = String(licItemFoco);
   m.innerHTML = `
-    <div class="modal-box" style="max-width:min(900px,96vw);max-height:90vh;overflow-y:auto;">
+    <div class="modal-box" style="width:min(1500px,97vw);max-width:97vw;max-height:94vh;overflow-y:auto;">
       ${licComparacaoHtml(l)}
       <div class="modal-actions">
         <button class="btn" data-fechar onclick="licFecharSugestoes()">Fechar</button>
@@ -48862,6 +49051,16 @@ async function licBuscarItensEdital(id){
 function licParticiparItem(id, n){
   const l = licAchar(id); if(!l) return;
   if(licItemNoEdital(l, n)) return;
+  /* 08/12/2026: o item tirado na análise volta inteiro (exigências, teto...) */
+  const guardado = (l.itensGuardados||{})[Number(n)];
+  if(guardado){
+    l.itens.push(guardado);
+    l.itens.sort((a,b)=>(Number(a.numero)||0)-(Number(b.numero)||0));
+    delete l.itensGuardados[Number(n)];
+    l.itensNaoParticipa = (l.itensNaoParticipa||[]).filter(v=>Number(v) !== Number(n));
+    licRegistrar(l, `Item ${n} do edital: vou participar.`);
+    saveState(); renderPortalLicitacoes(); return;
+  }
   const x = licItensEdital(l).find(e=>e.n === Number(n)); if(!x) return;
   licNovoItem(id, true);
   const it = l.itens[l.itens.length-1];
@@ -48876,6 +49075,8 @@ function licNaoParticiparItem(id, n){
   const it = licItemNoEdital(l, n);
   const fazer = ()=>{
     const a = licAchar(id); if(!a) return;
+    const sai = (a.itens||[]).find(x=>Number(x.numero) === Number(n));
+    if(sai){ a.itensGuardados = a.itensGuardados || {}; a.itensGuardados[Number(n)] = sai; }
     a.itens = (a.itens||[]).filter(x=>Number(x.numero) !== Number(n));
     a.itensNaoParticipa = [...new Set([...(a.itensNaoParticipa||[]).map(Number), Number(n)])];
     licRegistrar(a, `Item ${n} do edital: não tenho interesse.`);
@@ -49066,7 +49267,7 @@ function licFreteFinalHtml(l){
           <table>
             ${(l.itens||[]).map((it,i)=>{
               const parte = licFreteFinalDoItem(it, l);
-              return `<tr><td>Item ${String(i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}</td>
+              return `<tr><td>Item ${String(Number(it.numero)||i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,46))}</td>
                 <td>${fmtMoney(parte)}</td></tr>`;
             }).join('')}
             <tr><td>Frete final</td><td>${fmtMoney(frete)}</td></tr>
@@ -49440,7 +49641,7 @@ function licTelaProposta(l){
               const c = licCustoItem(it);
               const unit = licPrecoUnit(it);
               return `<tr>
-                <td>${String(i+1).padStart(2,'0')}</td>
+                <td>${String(Number(it.numero)||i+1).padStart(2,'0')}</td>
                 <td>${escapeHtml(it.descricaoProposta||it.descricao||'')}
                   <div style="font-size:11px;color:var(--ink-faint);">custo ${fmtMoney(c.total)} · margem ${c.margem.toFixed(1)}%</div></td>
                 <td>${escapeHtml(it.marca||'—')}${it.modelo?`<div style="font-size:11px;color:var(--ink-faint);">${escapeHtml(it.modelo)}</div>`:''}</td>
@@ -49629,7 +49830,7 @@ async function licBaixarPasta(id){
     `Vendedor: ${l.vendedor||''}`,
     ``,
     `ITENS:`,
-    ...l.itens.map((it,i)=>`${i+1}. ${it.descricaoProposta||it.descricao} ${it.marca?'('+it.marca+')':''} — ${licCustoItem(it).qtd} ${it.unidade||'UND'} — ${fmtMoney(licPrecoTotal(it))}`),
+    ...l.itens.map((it,i)=>`${Number(it.numero)||i+1}. ${it.descricaoProposta||it.descricao} ${it.marca?'('+it.marca+')':''} — ${licCustoItem(it).qtd} ${it.unidade||'UND'} — ${fmtMoney(licPrecoTotal(it))}`),
     ``,
     `O PDF da proposta é gerado pelo botão "Gerar proposta em PDF" e salvo por você na pasta.`
   ].join('\n');
@@ -49707,7 +49908,7 @@ function licTelaCompra(l){
             ${itensCompra.map((it,i)=>{
               const c = licCustoItem(it);
               return `<tr>
-                <td>${String(i+1).padStart(2,'0')}. ${escapeHtml(it.descricaoProposta||it.descricao||'')}</td>
+                <td>${String(Number(it.numero)||i+1).padStart(2,'0')}. ${escapeHtml(it.descricaoProposta||it.descricao||'')}</td>
                 <td>${escapeHtml(it.marca||'—')}</td>
                 <td style="text-align:right;">${c.qtd}</td>
                 <td style="text-align:right;font-family:var(--font-num);">${fmtMoney(c.fixo)}</td>
@@ -49741,7 +49942,7 @@ function licTelaCompra(l){
               const dif = (venc>0 && nosso>0) ? ((nosso/venc)-1)*100 : null;
               const chave = licChaveProduto(it.descricaoProposta||it.descricao, it.marca);
               return `<tr>
-                <td>${String(i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,50))}</td>
+                <td>${String(Number(it.numero)||i+1).padStart(2,'0')} — ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,50))}</td>
                 <td class="num">${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}</td>
                 <td class="num" style="font-family:var(--font-num);">${nosso>0?fmtMoney(nosso):'—'}</td>
                 <td class="num" style="color:var(--negative);font-family:var(--font-num);">${venc>0?fmtMoney(venc):'—'}</td>
@@ -71448,7 +71649,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '08/12/2026 14:43';
+const SISTEMA_VERSAO = '08/12/2026 15:42';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
