@@ -39619,9 +39619,11 @@ function renderPortalLicitacoes(){
        pular pra outra lista sem voltar primeiro. */
     box.innerHTML = licTrilhaHtml() + licTelaDetalhe();
     licLigarDetalhe();
+    licAtualizarModalSugestoes();
     return;
   }
 
+  licAtualizarModalSugestoes();   /* saiu da dispensa: a janela fecha */
   const painel = {
     oportunidades: licPainelOportunidades,
     analise: licPainelAnalise,
@@ -43336,12 +43338,13 @@ function licCartaoEncerrada(l){
   const etapa = (LIC_ETAPAS[l.etapa] || {}).rotulo || l.etapa;
   const enviada = licEncEnviada(l);
   const fim = l.dataEncerramentoProposta ? new Date(l.dataEncerramentoProposta) : null;
-  return `<div class="lic-card">
+  return `<div class="lic-card"${licRespBorda(l)}>
     <div class="lic-linha">
       <div class="esq">
         <span class="ctrl">${escapeHtml(l.numeroControlePNCP || l.numero || '')}</span>
         <div class="obj">${escapeHtml(l.objeto||'')}</div>
         <div class="meta">${escapeHtml(l.orgao||'')}${fim && !isNaN(fim) ? ` · encerrou ${fim.toLocaleDateString('pt-BR')}` : ''}</div>
+        ${licRespHtml(l)}
         <div style="margin-top:5px;">${enviada
           ? '<span class="lic-tag" style="background:#E7F4EE;color:#2E7D5B;border-radius:12px;padding:2px 9px;font-size:12px;font-weight:700;">📤 Enviada</span>'
           : `<span class="lic-tag" style="background:#FBF1E2;color:#9A6408;border-radius:12px;padding:2px 9px;font-size:12px;font-weight:700;">Não enviada — estava em ${escapeHtml(etapa)}</span>`}</div>
@@ -43707,12 +43710,13 @@ function licPainelAnalise(){
            análise, ela precisa saber onde parou sem abrir uma por uma. */
         const pronta = !!l.respostaIA;
         const soArquivo = !pronta && (l.arquivos||[]).length > 0;
-        return `<div class="lic-card lic-an-${pronta?'pronta':(soArquivo?'anexada':'nova')}">
+        return `<div class="lic-card lic-an-${pronta?'pronta':(soArquivo?'anexada':'nova')}"${licRespBorda(l)}>
           <div class="lic-linha">
             <div class="esq">
               <span class="ctrl">${escapeHtml(l.numeroControlePNCP || l.numero || '')}</span>
               <div class="obj">${escapeHtml(l.objeto||'')}</div>
               <div class="meta">${escapeHtml(l.orgao||'')}</div>
+              ${licRespHtml(l)}
               ${licLugarHtml(l)}
               ${l.captadoPor?`<div class="lic-captou">👤 captada por <b>${escapeHtml(l.captadoPor)}</b>${l.captadoEm?` · ${fmtDate(String(l.captadoEm).slice(0,10))}`:''}</div>`:''}
               ${licTarjasComoParticipar(l, true)}
@@ -43775,12 +43779,13 @@ function licPainelPrecificacao(){
       : lista.map(l=>{
         const t = licTotalLicitacao(l);
         const p = licPrazoInfo(l);
-        return `<div class="lic-card">
+        return `<div class="lic-card"${licRespBorda(l)}>
           <div class="lic-linha">
             <div class="esq">
               <span class="ctrl">${escapeHtml(l.numeroControlePNCP || l.numero || '')}</span>
               <div class="obj">${escapeHtml(l.objeto||'')}</div>
               <div class="meta">${escapeHtml(l.orgao||'')} · ${l.itens.length} item${l.itens.length===1?'':'ns'} · julgamento ${l.criterio==='global'?'por preço global':'por item'}</div>
+              ${licRespHtml(l)}
               ${licLugarHtml(l)}
               ${licLinksHtml(l)}
             </div>
@@ -43791,6 +43796,7 @@ function licPainelPrecificacao(){
                 lucro ${fmtMoney(t.lucro)}${t.venda>0?` · ${t.margem.toFixed(1)}%`:''}</div>
               <button class="btn btn-sm btn-primary" onclick="licAbrir('${l.id}','precificar')">Abrir precificação →</button>
               <button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','analise')">‹ Voltar para análise</button>
+              <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Não vamos participar</button>
             </div>
           </div>
         </div>`;
@@ -43936,11 +43942,12 @@ function licCartaoPerdida(l){
   const comVencedor = itens.filter(it=>licNumDireto((it.vencedor||{}).precoUnit) > 0);
   const quem = [...new Set(itens.map(it=>(it.vencedor||{}).empresa).filter(Boolean))];
 
-  return `<div class="lic-card">
+  return `<div class="lic-card"${licRespBorda(l)}>
     <div class="lic-linha">
       <div class="esq">
         <span class="ctrl">${escapeHtml((l.propostaCampos.modalidade||'') + ' ' + (l.propostaCampos.numero || l.numero || ''))}</span>
         <div class="obj">${escapeHtml(l.objeto||'')}</div>
+        ${licRespHtml(l)}
         <div class="meta">${escapeHtml(l.orgao||'')}${l.dataResultado?` · resultado em ${fmtDate(l.dataResultado)}`:''}${quem.length?` · venceu ${escapeHtml(quem.join(', '))}`:''}</div>
         ${licLugarHtml(l)}
         ${licLinksHtml(l)}
@@ -44024,7 +44031,7 @@ function licPainelPropostas(){
       <small>É assim que se perde uma dispensa com o trabalho todo feito.</small></div>`:''}
     ${perdidoOPrazo>0 ? `<div class="lic-doc" style="display:block;border-color:var(--negative);">
       <b style="color:var(--negative);">${perdidoOPrazo} proposta${perdidoOPrazo===1?'':'s'} com o prazo já encerrado.</b>
-      <small>Se você enviou e esqueceu de marcar, marque agora. Se não deu tempo, marque "Desistir" pra sair daqui.</small></div>`:''}
+      <small>Se você enviou e esqueceu de marcar, marque agora. Se não deu tempo, marque "Não vamos participar" pra sair daqui.</small></div>`:''}
     ${lista.length===0 ? `<div class="card"><div class="lic-vazio">Nenhuma proposta esperando pra sair.
         O que você já enviou está na aba <b>Enviadas</b>.</div></div>`
       : lista.map(l=>licCartaoProposta(l)).join('')}
@@ -44135,12 +44142,13 @@ function licCartaoProposta(l){
   const t = licTotalLicitacao(l);
   const cliente = l.clienteId ? STATE.clientes.find(c=>c.id===l.clienteId) : null;
   const orc = l.orcamentoId ? (STATE.orcamentos||[]).find(o=>o.id===l.orcamentoId) : null;
-  return `<div class="lic-card">
+  return `<div class="lic-card"${licRespBorda(l)}>
     <div class="lic-linha">
       <div class="esq">
         <span class="ctrl">${escapeHtml((l.propostaCampos.modalidade||'') + ' ' + (l.propostaCampos.numero || l.numero || ''))}</span>
         <div class="obj">${escapeHtml(l.objeto||'')}</div>
-        <div class="meta">${escapeHtml(cliente ? cliente.nome : (l.orgao||''))}${l.vendedor?` · ${escapeHtml(l.vendedor)}`:''}${orc?` · orçamento nº ${orc.numero}`:''}</div>
+        <div class="meta">${escapeHtml(cliente ? cliente.nome : (l.orgao||''))}${orc?` · orçamento nº ${orc.numero}`:''}</div>
+        ${licRespHtml(l)}
         ${licLugarHtml(l)}
         <div class="lic-tags">
           <span class="lic-tag">${(LIC_ETAPAS[l.etapa]||{}).rotulo||l.etapa}</span>
@@ -44165,7 +44173,7 @@ function licCartaoProposta(l){
         ${l.etapa==='proposta' ? `<button class="btn btn-sm btn-primary" onclick="licMarcarEnviada('${l.id}')">✈ Já enviei — marcar como enviada</button>
             <button class="btn btn-sm" onclick="licAbrir('${l.id}','proposta')">Abrir proposta →</button>
             <button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','precificacao')">‹ Voltar</button>
-            <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Desistir</button>` : ''}
+            <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Não vamos participar</button>` : ''}
         ${l.etapa==='enviada' && licPedacosDoLink(l.numeroControlePNCP || l.linkPncp || '') ? `<button class="btn btn-sm" onclick="licBuscarResultados([licAchar('${l.id}')], false)" title="Busca no PNCP quem ganhou e por quanto">🔄 Ver resultado</button>` : ''}
         ${l.etapa==='enviada' ? `<button class="btn btn-sm btn-primary" onclick="licResultado('${l.id}','ganhou')">🏆 Ganhamos</button>
             <button class="btn btn-sm" onclick="licResultado('${l.id}','ganhou_parcial')" title="Ganhamos alguns itens e perdemos outros — marque item por item">🏆 Em parte</button>
@@ -44184,6 +44192,51 @@ function licCartaoProposta(l){
       </div>
     </div>
   </div>`;
+}
+
+/* 08/12/2026: "mostrar também quem é o responsável e deixe em uma cor de
+   cada vendedor" — etiqueta com a cor do vendedor (a mesma do orçamento,
+   ⚙️ Vendedores) e a borda do cartão na mesma cor. Tocar troca o responsável. */
+function licRespCor(l){
+  const v = l && l.vendedor;
+  return v ? ((typeof orcCorVendedor === 'function' && orcCorVendedor(v)) || '#6B7C85') : '';
+}
+function licRespBorda(l){
+  const c = licRespCor(l);
+  return c ? ` style="border-left:5px solid ${escapeAttr(c)};"` : '';
+}
+function licRespHtml(l){
+  if(!l) return '';
+  const c = licRespCor(l);
+  return `<div class="lic-resp" style="margin-top:5px;">${l.vendedor
+    ? `<button type="button" class="lic-resp-pill" onclick="event.stopPropagation();licTrocarResponsavel('${l.id}')" title="Responsável — toque pra trocar"
+         style="border:none;cursor:pointer;display:inline-block;padding:2px 11px;border-radius:999px;font-size:12px;font-weight:700;color:#fff;background:${escapeAttr(c)};">👤 ${escapeHtml(l.vendedor)}</button>`
+    : `<button type="button" class="lic-resp-pill" onclick="event.stopPropagation();licTrocarResponsavel('${l.id}')" title="Escolher o responsável"
+         style="border:1px dashed #9AA5AB;cursor:pointer;display:inline-block;padding:2px 11px;border-radius:999px;font-size:12px;font-weight:600;color:#6B7C85;background:#F2F4F5;">👤 sem responsável — escolher</button>`}</div>`;
+}
+function licTrocarResponsavel(id){
+  const l = licAchar(id); if(!l) return;
+  const nomes = (typeof getVendedoresUnicos === 'function' ? getVendedoresUnicos() : []) || [];
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(420px,94vw);">
+    <h3 style="margin-top:0;">Quem é o responsável?</h3>
+    <p class="help-text" style="margin-top:0;">${escapeHtml(String(l.objeto||'').slice(0,90))}</p>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      ${nomes.map(n=>`<button type="button" class="btn" data-resp="${escapeAttr(n)}"
+          style="justify-content:flex-start;border-left:6px solid ${escapeAttr(orcCorVendedor(n)||'#888')};${String(l.vendedor||'').toUpperCase()===n.toUpperCase()?'font-weight:700;':''}">
+          ${String(l.vendedor||'').toUpperCase()===n.toUpperCase()?'✓ ':''}${escapeHtml(n)}</button>`).join('')}
+      ${l.vendedor ? `<button type="button" class="btn" data-resp="">Tirar o responsável</button>` : ''}
+    </div>
+    <div class="modal-actions"><button class="btn btn-cancelar" onclick="this.closest('.modal-overlay').remove()">Cancelar</button></div>
+  </div>`;
+  document.body.appendChild(m);
+  m.querySelectorAll('[data-resp]').forEach(b=>b.onclick = ()=>{
+    const v = b.dataset.resp;
+    l.vendedor = v;
+    licRegistrar(l, v ? `Responsável: ${v}.` : 'Responsável retirado.');
+    saveState(); m.remove(); renderPortalLicitacoes();
+  });
 }
 
 /* Desistir: sai da fila de trabalho, mas o que foi pesquisado continua
@@ -45029,8 +45082,7 @@ function licTelaProcesso(l){
       temItens ? `${l.itens.length} item${l.itens.length===1?'':'ns'}, com a exigência de cada um`
                : 'Aparecem aqui quando a resposta da IA chegar',
       `${licExigenciasHtml(l)}
-       ${licFaltaModelosHtml(l)}
-       ${l.comparacao ? licComparacaoHtml(l) : ''}`,
+       ${licFaltaModelosHtml(l)}`,
       { feito: temItens })}
 
     ${etapa(5, 'Dá pra habilitar?',
@@ -47310,6 +47362,7 @@ function licExigenciasHtml(l){
             ${it.aceitaEquivalente?` · equivalente: ${escapeHtml(it.aceitaEquivalente)}`:''}
             ${it.exigeAmostra && /sim/i.test(it.exigeAmostra)?' · <b style="color:var(--warning);">exige amostra</b>':''}
           </div>
+          ${licBotaoSugestoesHtml(l, it, i)}
         </div>
         ${(()=>{
           /* O edital dá o teto. Ela precisa ver os dois: quanto é por
@@ -47396,6 +47449,69 @@ function licIrItem(delta){
   renderPortalLicitacoes();
 }
 function licFocarItem(i){ licItemFoco = i; renderPortalLicitacoes(); }
+
+/* 08/12/2026: "lá embaixo ficou muita informação". As sugestões de
+   modelo saíram do fim da tela: cada item da parte 4 tem um botão que
+   abre uma janela só com os produtos daquele item. A janela é a mesma
+   tela de antes (bolinhas, conferência, "Escolher este"), e se refaz a
+   cada renderPortalLicitacoes — assim escolher um modelo, conferir link
+   ou pular de item atualiza a janela sem fechar. */
+let licSugModalDe = null;
+function licBotaoSugestoesHtml(l, it, i){
+  if(!l.comparacao || !(l.comparacao.modelos||[]).length) return '';
+  const num = Number(it.numero) || i+1;
+  const ms = l.comparacao.modelos.filter(m=>(Number(m.item)||1)===num);
+  if(!ms.length) return `<div style="font-size:12px;color:var(--ink-faint);margin-top:6px;">Nenhum produto pesquisado para este item.</div>`;
+  const atendem = ms.filter(m=>m.resultado==='atende').length;
+  const escolhido = it.marca ? ` · escolhido: <b>${escapeHtml(`${it.marca} ${it.modelo||''}`.trim())}</b>` : '';
+  return `<div style="margin-top:7px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+    <button class="btn btn-sm ${it.marca?'':'btn-primary'}" data-sug-item="${num}" onclick="licAbrirSugestoes('${l.id}',${num})">🔍 Ver sugestões (${ms.length})</button>
+    <span style="font-size:12px;color:${atendem?'var(--positive)':'var(--negative)'};">${atendem} atende${atendem===1?'':'m'} tudo</span>
+    <span style="font-size:12px;color:var(--ink-soft);">${escolhido}</span>
+  </div>`;
+}
+function licAbrirSugestoes(id, num){
+  const l = licAchar(id); if(!l || !l.comparacao) return;
+  const nums = licItensComModelo(l);
+  const pos = nums.indexOf(Number(num));
+  if(pos < 0){ showToast('Nenhum produto pesquisado para este item.','info'); return; }
+  licItemFoco = pos;
+  licSugModalDe = id;
+  licAtualizarModalSugestoes();
+}
+function licFecharSugestoes(){
+  licSugModalDe = null;
+  const m = document.getElementById('lic-sug-modal');
+  if(m) m.remove();
+  renderPortalLicitacoes();
+}
+function licAtualizarModalSugestoes(){
+  let m = document.getElementById('lic-sug-modal');
+  const l = licSugModalDe && licAberta === licSugModalDe ? licAchar(licSugModalDe) : null;
+  if(!l || !l.comparacao || !(l.comparacao.modelos||[]).length){
+    licSugModalDe = null;
+    if(m) m.remove();
+    return;
+  }
+  if(!m){
+    m = document.createElement('div');
+    m.id = 'lic-sug-modal';
+    m.className = 'modal-overlay open';
+    m.addEventListener('click', e=>{ if(e.target === m) licFecharSugestoes(); });
+    document.body.appendChild(m);
+  }
+  const rolagem = m.querySelector('.modal-box') ? m.querySelector('.modal-box').scrollTop : 0;
+  const mesmoItem = m.dataset.foco === String(licItemFoco);
+  m.dataset.foco = String(licItemFoco);
+  m.innerHTML = `
+    <div class="modal-box" style="max-width:min(900px,96vw);max-height:90vh;overflow-y:auto;">
+      ${licComparacaoHtml(l)}
+      <div class="modal-actions">
+        <button class="btn" data-fechar onclick="licFecharSugestoes()">Fechar</button>
+      </div>
+    </div>`;
+  if(mesmoItem) m.querySelector('.modal-box').scrollTop = rolagem;
+}
 
 /* Com o preço que a IA achou, dá pra dizer já aqui se o item fecha no
    teto — sem esperar a tela de precificação. Usa os fretes e percentuais
@@ -70928,7 +71044,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '07/12/2026 17:12';
+const SISTEMA_VERSAO = '08/12/2026 13:48';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
