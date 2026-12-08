@@ -39010,6 +39010,29 @@ function licInjetarEstilo(){
   .lic-comp .naoatende{color:var(--negative);font-weight:600;}
   .lic-comp .confirmar{color:var(--warning);font-weight:600;}
   .lic-comp tr.par td{background:#FAFBFC;}
+
+  /* 08/12/2026: quadro da janela de sugestões — exigências nas linhas,
+     produtos nas colunas, atende/não atende no cruzamento. */
+  .lic-quadro-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-sm);margin:0 0 12px;}
+  .lic-quadro{border-collapse:collapse;font-size:12.5px;min-width:100%;}
+  .lic-quadro th,.lic-quadro td{padding:8px 10px;border-bottom:1px solid var(--border);border-left:1px solid var(--border);vertical-align:top;}
+  .lic-quadro th:first-child,.lic-quadro td:first-child{border-left:none;position:sticky;left:0;background:#fff;z-index:1;
+    min-width:220px;max-width:300px;}
+  .lic-quadro thead th{background:#F4F7F8;text-align:left;font-weight:600;min-width:170px;}
+  .lic-quadro thead th:first-child{background:#F4F7F8;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);}
+  .lic-quadro .prod-nome{font-size:13px;line-height:1.3;}
+  .lic-quadro .prod-preco{font-size:15px;font-weight:700;font-family:var(--font-num);margin-top:3px;}
+  .lic-quadro .prod-sub{font-size:11.5px;color:var(--ink-soft);font-weight:400;margin-top:2px;}
+  .lic-quadro td.atende{background:var(--positive-soft);}
+  .lic-quadro td.naoatende{background:var(--negative-soft);}
+  .lic-quadro td.confirmar{background:var(--warning-soft);}
+  .lic-quadro .sit{font-weight:700;white-space:nowrap;}
+  .lic-quadro td.atende .sit{color:var(--positive);}
+  .lic-quadro td.naoatende .sit{color:var(--negative);}
+  .lic-quadro td.confirmar .sit{color:var(--warning);}
+  .lic-quadro .obs{font-size:11.5px;color:var(--ink-soft);margin-top:2px;line-height:1.4;}
+  .lic-quadro tr.linha-conta td,.lic-quadro tr.linha-acao td{background:#FAFBFC;}
+  .lic-quadro th.escolhido,.lic-quadro td.escolhido-col{box-shadow:inset 0 0 0 2px var(--primary);}
   `;
   document.head.appendChild(st);
 }
@@ -47580,6 +47603,74 @@ function licFaltaModelosHtml(l){
     </div>`;
 }
 
+/* 08/12/2026: "um quadro, com linhas e colunas, mostrando a
+   característica que precisa, a marca, e se atende ou não atende".
+   Linhas = exigências do edital; colunas = produtos sugeridos para o
+   item; no cruzamento, atende / não atende / a confirmar com a
+   observação. Embaixo: se cabe no teto e o botão de escolher. */
+function licQuadroSugestoesHtml(l, item, doItem, exigencias, nums){
+  if(!doItem.length) return '';
+  const linhasExig = exigencias.length ? exigencias
+    : (doItem[0].veredictos||[]).map((v,i)=>'exigência '+(i+1));
+  const veredicto = (m, i)=> (m.veredictos||[]).find(x=>Number(x.exigencia)===i+1) || (m.veredictos||[])[i] || null;
+  const rotulo = { atende:'✅ Atende', naoatende:'❌ Não atende', confirmar:'⚠️ A confirmar' };
+  const ehEscolhido = (m)=> item && item.marca && Number(item.modeloEscolhido) === l.comparacao.modelos.indexOf(m);
+  const ultimo = licItemFoco >= nums.length-1;
+
+  const cab = doItem.map(m=>{
+    const sinal = m.resultado==='atende' ? '✅' : m.resultado==='a confirmar' ? '⚠️' : '❌';
+    const temLink = m.link && /^https?:/i.test(m.link);
+    return `<th class="${ehEscolhido(m)?'escolhido':''}">
+      <div class="prod-nome">${sinal} ${escapeHtml(`${m.marca||''} ${m.modelo||''}`.trim())}</div>
+      <div class="prod-preco">${m.preco>0?fmtMoney(m.preco):'sem preço'}</div>
+      <div class="prod-sub">${escapeHtml(m.fornecedor||m.loja||m.fabricante||'')}</div>
+      ${temLink?`<div style="margin-top:4px;"><a href="${escapeAttr(m.link)}" target="_blank" rel="noopener" style="font-size:12px;color:var(--primary);font-weight:600;">🔗 ver anúncio</a></div>`:'<div class="prod-sub">sem link</div>'}
+      ${ehEscolhido(m)?'<div style="margin-top:4px;font-size:11.5px;color:var(--primary);font-weight:700;">✔ escolhido</div>':''}
+    </th>`;
+  }).join('');
+
+  const corpo = linhasExig.map((e,i)=>`<tr>
+    <td><b>${i+1}.</b> ${escapeHtml(typeof e==='string'?e:'')}</td>
+    ${doItem.map(m=>{
+      const v = veredicto(m, i);
+      const cl = v ? licVeredictoClasse(v.situacao) : 'confirmar';
+      return `<td class="${cl} ${ehEscolhido(m)?'escolhido-col':''}">
+        <div class="sit">${v?rotulo[cl]:'⚠️ Sem resposta'}</div>
+        ${v && v.observacao?`<div class="obs">${escapeHtml(v.observacao)}</div>`:''}
+      </td>`;
+    }).join('')}
+  </tr>`).join('');
+
+  const conta = doItem.map(m=>{
+    const sim = licSimularModelo(item, m);
+    if(!sim) return `<td class="${ehEscolhido(m)?'escolhido-col':''}"><span class="obs">sem preço ou sem teto</span></td>`;
+    return `<td class="${ehEscolhido(m)?'escolhido-col':''}">${sim.fecha
+      ? `<span style="color:var(--positive);font-weight:700;">Cabe no teto</span><div class="obs">sobra ${fmtMoney(sim.sobra)} (${sim.margem.toFixed(1)}%)${sim.temFrete?'':' · sem frete na conta'}</div>`
+      : `<span style="color:var(--negative);font-weight:700;">Não cabe no teto</span><div class="obs">passa ${fmtMoney(Math.abs(sim.sobra))}${sim.temFrete?'':' · sem frete na conta'}</div>`}</td>`;
+  }).join('');
+
+  const acoes = doItem.map(m=>{
+    const idx = l.comparacao.modelos.indexOf(m);
+    const conferir = m.link && /^https?:/i.test(m.link) && m.linkConferido !== true && m.linkConferido !== 'quebrado'
+      ? `<button class="btn btn-sm" style="margin-top:5px;" onclick="licConferirLink('${l.id}',${idx})">🔗 Abrir e conferir</button>` : '';
+    const escolher = m.resultado!=='reprova'
+      ? `<button class="btn btn-sm btn-primary" onclick="licUsarModelo('${l.id}',${idx})">Escolher este${ultimo?'':' ›'}</button>`
+      : `<button class="btn btn-sm" onclick="licUsarModelo('${l.id}',${idx})" title="Reprova numa exigência — só use se você souber que a ficha está errada">usar mesmo assim</button>`;
+    return `<td class="${ehEscolhido(m)?'escolhido-col':''}">${escolher}<div>${conferir}</div></td>`;
+  }).join('');
+
+  return `<div class="lic-quadro-wrap">
+    <table class="lic-quadro">
+      <thead><tr><th>Exigência do edital</th>${cab}</tr></thead>
+      <tbody>
+        ${corpo}
+        <tr class="linha-conta"><td><b>Cabe no valor do edital?</b></td>${conta}</tr>
+        <tr class="linha-acao"><td></td>${acoes}</tr>
+      </tbody>
+    </table>
+  </div>`;
+}
+
 function licComparacaoHtml(l){
   if(!l.comparacao || !l.comparacao.modelos.length) return '';
   const nums = licItensComModelo(l);
@@ -47692,20 +47783,15 @@ function licComparacaoHtml(l){
       </div>`;
     })()}
 
-    ${(()=>{ const h = licHistoricoDoItem(item); if(!h) return '';
-      const u = h.ultimo;
-      return `<div class="lic-achado" style="margin:0 0 10px;">
-        <b>📌 Já vendemos este produto antes.</b>
-        <div class="hist">Em ${u.data?fmtDate(String(u.data).slice(0,10)):'—'}, para ${escapeHtml(u.cliente||u.orgao||'')}:
-          custo <b>${fmtMoney(u.custoUnit)}</b>, vendemos por <b>${fmtMoney(u.precoVenda)}</b>
-          ${ {ganhou:'e ganhamos', perdeu:'e perdemos', desistiu:'e desistimos', enviado:'e está enviada', pendente:'(pendente)'}[u.resultado]||'' }.</div>
-        ${h.porItem
-          ? `<div class="hist" style="color:var(--negative);">O vencedor daquela vez fechou a <b>${fmtMoney(h.porItem.vencedorUnit)}</b> por unidade${h.porItem.vencedorQuem?` (${escapeHtml(h.porItem.vencedorQuem)})`:''}${h.porItem.resultadoObs?` · ${escapeHtml(h.porItem.resultadoObs)}`:''}</div>`
-          : (h.perdido?`<div class="hist" style="color:var(--negative);">O vencedor daquela vez fechou em <b>${fmtMoney(h.perdido.valorResultado)}</b> no total${h.perdido.resultadoObs?` · ${escapeHtml(h.perdido.resultadoObs)}`:''}</div>`:'')}
-        <button class="btn btn-sm" style="margin-top:5px;" onclick="licVerProdutoDaPrecificacao('${escapeAttr(h.produto.chave)}')">Ver histórico deste produto</button>
-      </div>`;
-    })()}
+    ${/* 08/12/2026: "Já vendemos este produto antes" saiu daqui a pedido
+         dela — poluía a janela. A função licHistoricoDoItem continua
+         existindo para quem mais usar. */ ''}
 
+    ${licQuadroSugestoesHtml(l, item, doItem, exigencias, nums)}
+
+    ${doItem.length ? `<details class="lic-cartoes-modelo" style="margin:0 0 10px;">
+      <summary style="cursor:pointer;font-size:12.5px;color:var(--ink-soft);padding:4px 0;">Ver cada produto em detalhe (avisos, outras lojas, conferir link)</summary>
+      <div style="margin-top:8px;">` : ''}
     ${doItem.map((m, idxLocal)=>{
       const idx = l.comparacao.modelos.indexOf(m);
       const sim = licSimularModelo(item, m);
@@ -47766,6 +47852,7 @@ function licComparacaoHtml(l){
         </div>
       </div>`;
     }).join('')}
+    ${doItem.length ? `</div></details>` : ''}
 
     ${doItem.length===0?'<div class="lic-vazio">Nenhum modelo pesquisado para este item.</div>':''}
 
@@ -71044,7 +71131,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '08/12/2026 13:48';
+const SISTEMA_VERSAO = '08/12/2026 14:03';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
