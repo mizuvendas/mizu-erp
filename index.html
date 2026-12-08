@@ -39033,6 +39033,31 @@ function licInjetarEstilo(){
   .lic-quadro .obs{font-size:11.5px;color:var(--ink-soft);margin-top:2px;line-height:1.4;}
   .lic-quadro tr.linha-conta td,.lic-quadro tr.linha-acao td{background:#FAFBFC;}
   .lic-quadro th.escolhido,.lic-quadro td.escolhido-col{box-shadow:inset 0 0 0 2px var(--primary);}
+  /* 08/12/2026: tela da análise mais limpa — resumo, lista de itens, o resto recolhido */
+  .lic-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;}
+  .lic-resumo .bx{border:1px solid var(--border);border-radius:var(--radius-sm);padding:9px 12px;background:#fff;}
+  .lic-resumo .bx small{display:block;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);}
+  .lic-resumo .bx b{display:block;font-size:16px;margin-top:2px;font-family:var(--font-num);}
+  .lic-resumo .bx span{display:block;font-size:11.5px;color:var(--ink-soft);margin-top:1px;}
+  .lic-lista-itens{display:flex;flex-direction:column;}
+  .lic-lista-itens .lin{display:flex;align-items:center;gap:12px;padding:10px 2px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+  .lic-lista-itens .lin:last-child{border-bottom:none;}
+  .lic-lista-itens .num{font-weight:700;font-family:var(--font-num);font-size:15px;width:28px;color:var(--ink-soft);}
+  .lic-lista-itens .desc{flex:1;min-width:220px;font-size:13px;line-height:1.35;}
+  .lic-lista-itens .desc small{display:block;color:var(--ink-soft);font-size:11.5px;margin-top:2px;}
+  .lic-lista-itens .pilula{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;}
+  .lic-lista-itens .pilula.ok{background:var(--positive-soft);color:var(--positive);}
+  .lic-lista-itens .pilula.ruim{background:var(--negative-soft);color:var(--negative);}
+  .lic-lista-itens .pilula.falta{background:#EEF1F3;color:var(--ink-soft);}
+  .lic-lista-itens .pilula.meio{background:var(--warning-soft);color:var(--warning);}
+  .lic-lista-itens .bts{display:flex;gap:6px;}
+  details.lic-sec{border:1px solid var(--border);border-radius:var(--radius);background:#fff;margin-bottom:10px;}
+  details.lic-sec > summary{cursor:pointer;padding:12px 16px;font-weight:600;font-size:14px;list-style:none;display:flex;gap:10px;align-items:center;}
+  details.lic-sec > summary::-webkit-details-marker{display:none;}
+  details.lic-sec > summary::before{content:'▸';color:var(--ink-soft);}
+  details.lic-sec[open] > summary::before{content:'▾';}
+  details.lic-sec > summary small{font-weight:400;color:var(--ink-soft);font-size:12px;}
+  details.lic-sec > .corpo{padding:0 16px 14px;}
   `;
   document.head.appendChild(st);
 }
@@ -39075,7 +39100,11 @@ function licNormalizar(l){
   if(!Array.isArray(l.documentosNaoExigidos)) l.documentosNaoExigidos = [];
   if(l.respostaIATexto === undefined) l.respostaIATexto = '';
   if(!l.leituraManual || typeof l.leituraManual !== 'object') l.leituraManual = {};
-  if(l.modoPergunta !== 'curto' && l.modoPergunta !== 'completo') l.modoPergunta = 'completo';
+  /* 08/12/2026: o padrão virou "ler o edital" (sem pesquisa); a pesquisa
+     vem depois, item por item. "completo" que ninguém escolheu à mão
+     (era o padrão antigo) e ainda sem resposta passa para o novo. */
+  if(!['curto','completo','leitura'].includes(l.modoPergunta)) l.modoPergunta = 'leitura';
+  if(l.modoPergunta === 'completo' && !l.modoEscolhido && !l.respostaIA) l.modoPergunta = 'leitura';
   l.itens.forEach((it,i)=>{
     if(it.numero == null) it.numero = i+1;
     if(!Array.isArray(it.exigencias)) it.exigencias = [];
@@ -45045,23 +45074,7 @@ function licTelaProcesso(l){
   const semTexto = arqs.filter(a=>!a.texto && !/escaneado/i.test(a.erro||'') && /\.pdf$/i.test(a.nome||''));
   const temItens = (l.itens||[]).length > 0;
   const temLeitura = Object.keys(l.leitura||{}).length > 0;
-
-  return `
-    ${licCabecalho(l, l.objeto||'Processo',
-      `${escapeHtml(l.orgao||'')}${l.municipioNome?` · ${escapeHtml(l.municipioNome)}/${escapeHtml(l.uf||'')}`:''}${l.captadoPor?` · captada por ${escapeHtml(l.captadoPor)}`:''}`,
-      `<button class="btn btn-primary" onclick="licAvancarEtapa('${l.id}','precificacao','precificar')">Avançar para Precificação ›</button>`)}
-
-    <div class="card" style="padding:12px 16px;">
-      ${licTarjasComoParticipar(l, true)}
-      ${licLinksHtml(l)}
-    </div>
-
-    ${etapa(1, l.semEdital?'A lista que eles mandaram':'O edital',
-      arqs.length
-        ? `${arqs.length} arquivo${arqs.length===1?'':'s'} anexado${arqs.length===1?'':'s'}`
-        : (l.semEdital ? 'Guarde aqui a planilha ou o print que eles mandaram'
-                       : 'Baixe tudo no PNCP e solte aqui — PDF, planilha ou .zip'),
-      `
+  const arquivosHtml = `
       ${licArquivosPncpProcessoHtml(l)}
       <div class="lic-solta ${arqs.length?'compacta':''}" id="lic-solta">
         ${arqs.length
@@ -45088,7 +45101,25 @@ function licTelaProcesso(l){
           <small>${escaneados.concat(semTexto).map(a=>escapeHtml(a.nome)).join(' · ')}</small>
           <small>A IA lê imagem, mas em documento escaneado longo costuma pular página e depois dizer
             "não achei" em vez de "não li". Confira no documento o que vier sobre envio, prazo e habilitação.</small>
-        </div>`:''}`,
+        </div>`:''}`;
+
+  return `
+    ${licCabecalho(l, l.objeto||'Processo',
+      `${escapeHtml(l.orgao||'')}${l.municipioNome?` · ${escapeHtml(l.municipioNome)}/${escapeHtml(l.uf||'')}`:''}${l.captadoPor?` · captada por ${escapeHtml(l.captadoPor)}`:''}`,
+      `<button class="btn btn-primary" onclick="licAvancarEtapa('${l.id}','precificacao','precificar')">Avançar para Precificação ›</button>`)}
+
+    <div class="card" style="padding:12px 16px;">
+      ${licTarjasComoParticipar(l, true)}
+      ${licLinksHtml(l)}
+    </div>
+
+    ${l.respostaIA ? licTelaProcessoLimpa(l, arqs, arquivosHtml) : `
+    ${etapa(1, l.semEdital?'A lista que eles mandaram':'O edital',
+      arqs.length
+        ? `${arqs.length} arquivo${arqs.length===1?'':'s'} anexado${arqs.length===1?'':'s'}`
+        : (l.semEdital ? 'Guarde aqui a planilha ou o print que eles mandaram'
+                       : 'Baixe tudo no PNCP e solte aqui — PDF, planilha ou .zip'),
+      arquivosHtml,
       { feito: arqs.length>0 })}
 
     ${etapa(2, 'A ida e volta com a IA',
@@ -45112,6 +45143,7 @@ function licTelaProcesso(l){
       'Os documentos que este edital exige, e quais você já tem guardados',
       licResumoHabilitacao(l),
       { feito: (l.documentosHabilitacao||[]).length>0 })}
+    `}
 
     <div class="card lic-decisao">
       <div>
@@ -45126,6 +45158,77 @@ function licTelaProcesso(l){
   `;
 }
 
+/* 08/12/2026: "a tela está muito suja". Depois que a resposta da IA
+   chegou, a tela vira: um resumo, a lista de itens (cada um com o botão
+   de ver sugestões e o de pesquisar produto) e o resto recolhido. */
+function licTelaProcessoLimpa(l, arqs, arquivosHtml){
+  const itens = l.itens || [];
+  const modelos = (l.comparacao && l.comparacao.modelos) || [];
+  const prazo = licPrazoInfo(l) || {};
+  const valor = licNumDireto(l.valorEstimado) ||
+    itens.reduce((s,it)=>s+(licNumDireto(it.teto)||0), 0);
+  const situacao = (it, i)=>{
+    const num = Number(it.numero) || i+1;
+    const ms = modelos.filter(m=>(Number(m.item)||1)===num);
+    if(it.marca) return { num, ms, cl:'ok', txt:'✔ '+`${it.marca} ${it.modelo||''}`.trim() };
+    if(!ms.length) return { num, ms, cl:'falta', txt:'falta pesquisar' };
+    const atendem = ms.filter(m=>m.resultado==='atende');
+    if(!atendem.length) return { num, ms, cl:'ruim', txt:'nenhum atende tudo' };
+    const sims = atendem.map(m=>licSimularModelo(it, m)).filter(Boolean);
+    if(sims.length && !sims.some(s=>s.fecha)) return { num, ms, cl:'meio', txt:'acima do valor do edital' };
+    return { num, ms, cl:'ok', txt:`${atendem.length} atende${atendem.length===1?'':'m'} tudo` };
+  };
+  const sit = itens.map(situacao);
+  const comProduto = sit.filter(s=>s.cl==='ok').length;
+  const docs = (l.documentosHabilitacao||[]).length;
+  const faixa = licFaixaEnvio(l);
+  const qtdTxt = (it)=>{ const q = licNumDireto(it.qtd)||1, t = licNumDireto(it.teto);
+    if(!(t>0)) return ' · teto não informado';
+    return ` · teto ${fmtMoney(t)}${q>1?` (${q} × ${fmtMoney(t/q)})`:''}`; };
+  const sec =(titulo, sub, corpo, aberto, id)=>`
+    <details class="lic-sec"${aberto?' open':''}${id?` id="${id}"`:''}>
+      <summary>${titulo} ${sub?`<small>${sub}</small>`:''}</summary>
+      <div class="corpo">${corpo}</div>
+    </details>`;
+
+  return `
+    <div class="card" style="padding:14px 16px;">
+      <div class="lic-resumo">
+        <div class="bx"><small>Prazo</small><b class="${prazo.classe||''}">${escapeHtml(prazo.texto||'—')}</b></div>
+        <div class="bx"><small>Valor do edital</small><b>${valor>0?fmtMoney(valor):'—'}</b></div>
+        <div class="bx"><small>Itens com produto</small><b>${comProduto} de ${itens.length}</b>
+          <span>${itens.length-comProduto ? `${itens.length-comProduto} ainda sem produto bom` : 'todos com produto'}</span></div>
+        <div class="bx"><small>Documentos</small><b>${docs}</b><span>exigidos na habilitação</span></div>
+      </div>
+      <div style="margin-top:10px;">${faixa}</div>
+    </div>
+
+    <div class="card" style="padding:12px 16px;">
+      <h3 style="margin:0 0 4px;">Itens da dispensa</h3>
+      <p class="help-text" style="margin:0 0 6px;">Para cada item: <b>Pesquisar produto</b> copia um pedido curto para a mesma conversa da IA; <b>Ver sugestões</b> abre o quadro do que ela achou.</p>
+      ${itens.length ? `<div class="lic-lista-itens">
+        ${itens.map((it,i)=>{ const s = sit[i]; return `
+          <div class="lin">
+            <span class="num">${String(s.num).padStart(2,'0')}</span>
+            <div class="desc">${escapeHtml(String(it.descricao||it.descricaoProposta||'').slice(0,110))}${String(it.descricao||'').length>110?'…':''}
+              <small>${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}${qtdTxt(it)}${s.ms.length?` · ${s.ms.length} produto${s.ms.length===1?'':'s'} pesquisado${s.ms.length===1?'':'s'}`:''}</small></div>
+            <span class="pilula ${s.cl}">${escapeHtml(s.txt)}</span>
+            <div class="bts">
+              ${s.ms.length?`<button class="btn btn-sm ${it.marca?'':'btn-primary'}" data-sug-item="${s.num}" onclick="licAbrirSugestoes('${l.id}',${s.num})">🔍 Ver sugestões (${s.ms.length})</button>`:''}
+              <button class="btn btn-sm ${s.ms.length?'':'btn-primary'}" onclick="licPesquisarItem('${l.id}',${s.num})">🔎 ${s.ms.length?'Pesquisar mais':'Pesquisar produto'}</button>
+            </div>
+          </div>`; }).join('')}
+      </div>` : `<p class="help-text">A resposta da IA veio sem itens. Abra "Pergunta para a IA" abaixo e peça de novo com <b>Ler o edital</b>.</p>`}
+      ${licFaltaModelosHtml(l)}
+    </div>
+
+    ${sec('📄 Arquivos do edital', `${arqs.length} arquivo${arqs.length===1?'':'s'}`, arquivosHtml, false)}
+    ${sec('🤖 Pergunta para a IA', 'copiar a pergunta, ver o texto, contexto fixo, colar a resposta', licChatGptHtml(l), false, 'lic-sec-ia')}
+    ${sec('📋 O que o edital diz', 'envio, prazos, validade, entrega', faixa ? licLeituraHtml(l).replace(faixa, '') : licLeituraHtml(l), false)}
+    ${sec('📑 Habilitação', `${docs} documento${docs===1?'':'s'}`, licResumoHabilitacao(l), false)}
+    ${sec('📐 Exigências de cada item', 'o texto completo do edital, item por item', licExigenciasHtml(l), false)}
+  `;
+}
 /* ---- leitura automática (palavras-chave, sem IA, sem custo) ---- */
 /* =========================================================
    LEITURA DO EDITAL
@@ -45642,41 +45745,40 @@ que me entregar resposta vaga.`;
 
 function licChatGptHtml(l){
   const temResposta = !!l.respostaIA;
-  const curto = licModoPergunta(l) === 'curto';
+  const modo = licModoPergunta(l);
+  const curto = modo === 'curto';
+  const opcao = (m, titulo, texto)=>`
+        <label class="${modo===m?'on':''}">
+          <input type="radio" name="lic-modo-${l.id}" ${modo===m?'checked':''}
+            onchange="licTrocarModoPergunta('${l.id}','${m}')">
+          <div><b>${titulo}</b><small>${texto}</small></div>
+        </label>`;
   return `
     <div class="lic-ia">
       <div class="escolha">
-        <label class="${curto?'':'on'}">
-          <input type="radio" name="lic-modo-${l.id}" ${curto?'':'checked'}
-            onchange="licTrocarModoPergunta('${l.id}','completo')">
-          <div><b>Tudo</b><small>Dados da dispensa + itens + pesquisa de produtos. Precisa da IA com internet ligada.</small></div>
-        </label>
-        <label class="${curto?'on':''}">
-          <input type="radio" name="lic-modo-${l.id}" ${curto?'checked':''}
-            onchange="licTrocarModoPergunta('${l.id}','curto')">
-          <div><b>Só os dados da dispensa</b><small>Para onde mandar, prazos, habilitação. Responde rápido, sem análise de produto.</small></div>
-        </label>
+        ${opcao('leitura', 'Ler o edital (recomendado)', 'Dados da dispensa + todos os itens com as exigências. Sem pesquisa — a pesquisa vem depois, item por item.')}
+        ${opcao('curto', 'Só os dados da dispensa', 'Para onde mandar, prazos, habilitação. Sem itens.')}
+        ${opcao('completo', 'Tudo de uma vez', 'Edital + itens + pesquisa de todos os produtos. A IA costuma cortar e pular item.')}
       </div>
 
       <div class="passos">
         <span><b>1</b> copie a pergunta</span>
         <span><b>2</b> cole na IA com os PDFs</span>
         <span><b>3</b> traga o JSON de volta</span>
+        ${modo==='leitura'?'<span><b>4</b> pesquise item por item na lista</span>':''}
       </div>
 
       ${curto ? `<div class="lic-doc" style="display:block;margin-top:8px;">
-        <b>Atenção: este modo não traz produto nenhum.</b>
-        <small>Ele pede só os dados da dispensa. Se você quer os itens, os critérios de cada um
-          e onde comprar, marque <b>Tudo</b> aqui em cima.</small>
-      </div>` : `<div class="lic-doc" style="display:block;margin-top:8px;">
+        <b>Atenção: este modo não traz item nenhum.</b>
+        <small>Ele pede só os dados da dispensa. Para ter os itens, marque <b>Ler o edital</b>.</small>
+      </div>` : modo==='leitura' ? '' : `<div class="lic-doc" style="display:block;margin-top:8px;">
         <b>Antes de colar: ligue a busca na web da IA.</b>
-        <small>É ela que traz os produtos com link e preço. No Gemini, use o Gem
-          <b>Licitações Mizu</b> com a busca ligada — sem isso ele lê o edital e não pesquisa.
+        <small>É ela que traz os produtos com link e preço. Sem isso ela lê o edital e não pesquisa.
           Se não pesquisar, o sistema te avisa quando você trouxer a resposta.</small>
       </div>`}
 
       <div class="acoes">
-        <button class="btn btn-primary" onclick="licCopiarPergunta('${l.id}')">📋 Copiar ${curto?'a pergunta curta':'a pergunta completa'}</button>
+        <button class="btn btn-primary" onclick="licCopiarPergunta('${l.id}')">📋 Copiar ${licNomeDoModo(l)}</button>
         <button class="btn btn-sm" onclick="licVerPergunta('${l.id}')">ver o texto</button>
         <button class="btn btn-sm" onclick="licVerContextoFixo()">⚙️ Contexto fixo (cole uma vez)</button>
       </div>
@@ -45711,19 +45813,23 @@ licitações públicas — principalmente dispensas eletrônicas e pregões de
 prefeituras, escolas, câmaras e órgãos federais de Goiás.
 
 O QUE VOCÊ VAI FAZER POR MIM
-Em cada conversa eu vou anexar o edital de uma dispensa (e todos os
-anexos: termo de referência, planilha de itens, minuta de contrato) e
-colar um pedido com um formato de resposta. Seu trabalho é ler os
-documentos inteiros e devolver, em JSON, tudo que meu sistema precisa
-para: decidir se vale participar, encontrar produtos que atendam à
-especificação, precificar e emitir a proposta.
+Cada conversa é UMA dispensa, e nela eu mando dois tipos de mensagem:
+
+1) LEITURA DO EDITAL — a primeira. Eu anexo o edital e todos os anexos
+   (termo de referência, planilha de itens, minuta) e colo um pedido.
+   Você lê os documentos inteiros e devolve, em JSON, os dados da
+   dispensa e TODOS os itens com as exigências. Nessa mensagem você NÃO
+   pesquisa produto — só lê, com calma e por inteiro.
+
+2) PESQUISA DE UM ITEM — as seguintes, uma por item. Eu colo um pedido
+   curto com o número do item. Você já leu o edital nessa conversa, não
+   precisa que eu mande o PDF de novo. Aí sim você BUSCA NA WEB.
 
 PESQUISAR NA INTERNET FAZ PARTE DO TRABALHO
-Quando o pedido tiver a parte de produtos, eu preciso que você BUSQUE NA
-WEB produtos reais à venda hoje no Brasil, com link e preço visível. Não
-é opcional e não é "se der". Se nesta conversa você não puder navegar,
-diga isso na resposta, no campo que o pedido indicar — nunca entregue o
-JSON sem os produtos fingindo que está completo.
+No pedido de um item, eu preciso que você BUSQUE NA WEB produtos reais
+à venda hoje no Brasil, com link e preço visível. Não é opcional e não
+é "se der". Se nesta conversa você não puder navegar, diga isso — nunca
+entregue o JSON sem os produtos fingindo que está completo.
 
 POR QUE O RIGOR IMPORTA
 Em licitação, uma única característica que não bate desclassifica a
@@ -45770,19 +45876,32 @@ function licVerContextoFixo(){
         <b>uma conversa nova por dispensa</b> lá dentro — cada uma já nasce sabendo de tudo.</p>
 
       <div class="lic-doc" style="display:block;">
-        <b>No Gemini (recomendado — é mais rápido)</b>
+        <b>Como fica cada dispensa</b>
+        <small>1ª mensagem: <b>pergunta de leitura</b> + os PDFs → volta o JSON com os itens. Cole no sistema.<br>
+          Depois, na <b>mesma conversa</b>: para cada item, clique em <b>🔎 Pesquisar produto</b> no sistema,
+          copie o pedido, cole lá → volta o JSON dos produtos. Cole na janela do item.</small>
+      </div>
+
+      <div class="lic-doc" style="display:block;margin-top:8px;">
+        <b>No Gemini (recomendado)</b>
         <small>1. Abra gemini.google.com e entre com sua conta.<br>
           2. No menu da esquerda, clique em <b>Gems</b> → <b>Novo Gem</b>.<br>
           3. Nome: <b>Licitações Mizu</b>.<br>
           4. Cole este texto no campo grande de instruções e salve.<br>
-          5. Em cada conversa dentro do Gem, deixe a <b>busca na web ligada</b> — é ela que
-          traz os produtos. Sem isso ele lê o edital e não pesquisa nada.</small>
+          5. Abra uma conversa nova dentro do Gem para cada dispensa. Nos pedidos de item,
+          deixe a <b>busca na web ligada</b>.</small>
+      </div>
+
+      <div class="lic-doc" style="display:block;margin-top:8px;">
+        <b>Na Meta AI</b>
+        <small>Ela não guarda instruções fixas. Em cada conversa nova, cole este texto como
+          <b>primeira mensagem</b>, espere o "Entendido", e aí mande a pergunta de leitura com os PDFs.</small>
       </div>
 
       <div class="lic-doc" style="display:block;margin-top:8px;">
         <b>No ChatGPT</b>
         <small>Crie um <b>Projeto</b>, cole este texto nas instruções do Projeto, e abra uma
-          conversa nova por dispensa dentro dele.</small>
+          conversa nova por dispensa dentro dele. Ligue "Pesquisar na web" nos pedidos de item.</small>
       </div>
 
       <div class="lic-doc aviso" style="display:block;margin-top:8px;">
@@ -45926,21 +46045,150 @@ function licTextoCurtoParaIA(l){
   ].filter(x=>x!=null).join('\n');
 }
 
-/* Qual dos dois textos ela está usando nesta dispensa. */
+/* =========================================================
+   08/12/2026: A PERGUNTA EM DUAS PARTES
+   "Às vezes ele não procura a sugestão do fogão industrial." A pergunta
+   completa pede edital + itens + pesquisa de todos os produtos numa
+   resposta só; a IA grátis cansa no meio e corta — e o item cortado
+   some sem aviso. Agora o padrão é:
+     1ª mensagem: LER O EDITAL — dados da dispensa + todos os itens com
+        as exigências, SEM pesquisa (qualquer IA faz bem, até sem web);
+     depois: PESQUISAR UM ITEM POR VEZ, pelo botão de cada item
+        (licPesquisarItem), numa mensagem curta que a IA não corta.
+   ========================================================= */
+function licTextoLeituraParaIA(l){
+  const d = [];
+  const campo = (rot, v)=>{ if(v) d.push(`${rot}: ${v}`); };
+  campo('Modalidade', l.modalidadeNome || (l.propostaCampos||{}).modalidade);
+  campo('Número', l.numero || (l.propostaCampos||{}).numero);
+  campo('Órgão', l.orgao);
+  campo('Unidade compradora', l.unidade);
+  campo('Cidade/UF', l.municipioNome ? `${l.municipioNome}/${l.uf||''}` : '');
+  campo('Objeto (como veio do PNCP)', l.objeto);
+  campo('Valor total estimado', l.valorEstimado>0 ? fmtMoney(l.valorEstimado) : '');
+
+  const arqs = (l.arquivos||[]).filter(a=>a && a.nome);
+  const escaneados = arqs.filter(a=>/escaneado/i.test(a.erro||''));
+
+  return [
+'Você é meu assistente de licitações. Vou anexar o edital de uma dispensa.',
+'NESTA MENSAGEM eu quero só a LEITURA do edital: os dados da dispensa e',
+'TODOS os itens com as exigências de cada um. NÃO pesquise produto, NÃO',
+'sugira marca nem preço — a pesquisa eu peço depois, um item por vez.',
+'',
+'A DISPENSA:',
+...d,
+'',
+...(arqs.length ? [
+  `ARQUIVOS QUE ESTOU ANEXANDO (${arqs.length}):`,
+  ...arqs.map(a=>`- ${a.nome}${a.paginas?` (${a.paginas} páginas)`:''}${/escaneado/i.test(a.erro||'')?' — ESTE É ESCANEADO, só imagem':''}`),
+  ...(escaneados.length ? [
+    '',
+    `ATENÇÃO: ${escaneados.length} destes são escaneados (imagem, sem texto).`,
+    'Você vai precisar LER A IMAGEM de cada página. Não pule página.'
+  ] : []),
+  ''
+] : []),
+'OS ITENS — A PARTE MAIS IMPORTANTE',
+'1. Um item do edital = um item do JSON. Se o edital tem 12, o JSON tem 12.',
+'   Nunca agrupe, nunca pule, nunca resuma a descrição: ela vai impressa',
+'   na minha proposta. Copie a descrição INTEIRA, como está no edital.',
+'2. Traga quantidade, unidade e valor unitário estimado de cada item. Se o',
+'   edital não traz valor, deixe 0 e diga em "editalSilente".',
+'3. Em "exigencias", uma linha por característica exigida (medida,',
+'   capacidade, material, cor, voltagem, norma, embalagem...). Muita',
+'   exigência está solta no termo de referência, fora da tabela: junte tudo.',
+'4. Se a tabela diz uma coisa e o termo de referência outra (quantidade,',
+'   medida), não escolha: registre as duas em "contradicoes".',
+'5. Em "pareceEscritoPara", diga se as exigências parecem copiadas da ficha',
+'   de UM produto (marca e modelo) ou se são genéricas ("generico").',
+'',
+'OS DADOS DA DISPENSA',
+'- "comoEnviarProposta": copie a frase LITERAL do edital e diga a cláusula',
+'  e a página em "fontes". É a informação administrativa mais importante.',
+'- Liste TODOS os e-mails do documento em "emails", com a finalidade.',
+'- Habilitação: só o que ESTE edital exige, com a cláusula.',
+'- Campo vazio: diga o porquê em "situacaoCampos" (nao_consta | nao_li |',
+'  nao_achei). Não invente e não presuma.',
+'- Em "arquivosLidos" diga o que você realmente leu de cada arquivo.',
+'',
+'Ponto como separador decimal. Não escreva "R$".',
+'RESPONDA SOMENTE COM ESTE JSON, sem texto antes nem depois:',
+'',
+'{',
+'  "itens": [',
+'    {',
+'      "numero": 1,',
+'      "descricao": "a descrição inteira, como está no edital",',
+'      "unidade": "",',
+'      "quantidade": 0,',
+'      "valorUnitarioEstimado": 0,',
+'      "valorTotalEstimado": 0,',
+'      "marcaReferencia": "",',
+'      "aceitaEquivalente": "",',
+'      "exigeAmostra": "",',
+'      "pareceEscritoPara": { "produto": "marca e modelo — ou \\"generico\\"", "porque": "" },',
+'      "exigencias": [ "uma linha por característica exigida, na ordem" ],',
+'      "observacoes": ""',
+'    }',
+'  ],',
+'  "dispensa": {',
+'    "comoEnviarProposta": "a frase literal do edital sobre como enviar",',
+'    "meioEnvio": "email | portal | presencial",',
+'    "emailProposta": "",',
+'    "portal": "",',
+'    "dataHoraLimite": "",',
+'    "dataHoraSessao": "",',
+'    "criterio": "menor preço por item | menor preço global | maior desconto",',
+'    "validade": "",',
+'    "prazoEntrega": "",',
+'    "prazoPagamento": "",',
+'    "localEntrega": "",',
+'    "garantia": "",',
+'    "exigeAmostra": ""',
+'  },',
+'  "fontes": { "campo": "cláusula e página de onde tirou" },',
+'  "emails": [ { "endereco": "", "para": "", "fonte": "" } ],',
+'  "documentosHabilitacao": [ { "documento": "", "obrigatorio": true, "fonte": "" } ],',
+'  "documentosNaoExigidos": [ "" ],',
+'  "contradicoes": [ { "assunto": "", "versaoA": "", "fonteA": "", "versaoB": "", "fonteB": "" } ],',
+'  "riscos": [ { "risco": "", "impacto": "", "fonte": "" } ],',
+'  "situacaoCampos": { "nomeDoCampo": "nao_consta | nao_li | nao_achei" },',
+'  "editalSilente": [ "" ],',
+'  "trechosIlegiveis": [ "" ],',
+'  "arquivosLidos": [ { "arquivo": "", "paginas": 0, "tipo": "", "paginasLidas": "", "naoConsegui": "" } ],',
+'  "resumoDaDecisao": { "vale": "sim | não | depende", "porque": "" }',
+'}',
+'',
+'ANTES DE ENVIAR, CONFIRA: o número de itens do JSON é igual ao do edital?'
+  ].filter(x=>x!=null).join('\n');
+}
+
+/* Qual texto ela está usando nesta dispensa.
+   'leitura' (padrão desde 08/12/2026) · 'curto' · 'completo' */
 function licModoPergunta(l){
-  return (l && l.modoPergunta === 'curto') ? 'curto' : 'completo';
+  const m = l && l.modoPergunta;
+  return (m === 'curto' || m === 'completo') ? m : 'leitura';
 }
 function licTrocarModoPergunta(id, modo){
   const l = licAchar(id); if(!l) return;
   l.modoPergunta = modo;
+  l.modoEscolhido = true;
   saveState();
   renderPortalLicitacoes();
   showToast(modo==='curto'
     ? 'Texto curto: só os dados da dispensa, sem análise de produto.'
-    : 'Texto completo: dados da dispensa + itens + pesquisa de modelos.','info');
+    : modo==='leitura'
+      ? 'Ler o edital: dados + todos os itens. A pesquisa vem depois, item por item.'
+      : 'Texto completo: dados da dispensa + itens + pesquisa de modelos.','info');
 }
 function licPerguntaDaVez(l){
-  return licModoPergunta(l)==='curto' ? licTextoCurtoParaIA(l) : licTextoParaChatGpt(l);
+  const m = licModoPergunta(l);
+  return m==='curto' ? licTextoCurtoParaIA(l) : m==='leitura' ? licTextoLeituraParaIA(l) : licTextoParaChatGpt(l);
+}
+function licNomeDoModo(l){
+  const m = licModoPergunta(l);
+  return m==='curto' ? 'a pergunta curta' : m==='leitura' ? 'a pergunta de leitura do edital' : 'a pergunta completa';
 }
 
 function licVerPergunta(id){
@@ -45952,7 +46200,9 @@ function licVerPergunta(id){
       <h3 style="margin-top:0;">A pergunta que vai pro ChatGPT</h3>
       <div class="help-text" style="margin-top:0;">${licModoPergunta(l)==='curto'
         ? 'Texto <b>curto</b> — só os dados da dispensa.'
-        : 'Texto <b>completo</b> — dados da dispensa, itens e pesquisa de modelos.'}</div>
+        : licModoPergunta(l)==='leitura'
+          ? 'Texto de <b>leitura do edital</b> — dados da dispensa e todos os itens, sem pesquisa.'
+          : 'Texto <b>completo</b> — dados da dispensa, itens e pesquisa de modelos.'}</div>
       <pre style="white-space:pre-wrap;background:#FAFBFC;border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;font-size:11.5px;line-height:1.5;">${escapeHtml(licPerguntaDaVez(l))}</pre>
       <div class="modal-actions">
         <button class="btn" onclick="this.closest('.modal-overlay').remove()">Fechar</button>
@@ -45967,7 +46217,9 @@ function licCopiarPergunta(id){
   const txt = licPerguntaDaVez(l);
   const aviso = licModoPergunta(l)==='curto'
     ? 'Pergunta curta copiada. Cole na IA e anexe os PDFs do edital.'
-    : 'Pergunta completa copiada. Cole na IA e anexe os PDFs do edital.';
+    : licModoPergunta(l)==='leitura'
+      ? 'Pergunta de leitura copiada. Cole na IA e anexe os PDFs do edital.'
+      : 'Pergunta completa copiada. Cole na IA e anexe os PDFs do edital.';
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(txt)
       .then(()=>showToast(aviso,'success'))
@@ -47385,7 +47637,7 @@ function licExigenciasHtml(l){
             ${it.aceitaEquivalente?` · equivalente: ${escapeHtml(it.aceitaEquivalente)}`:''}
             ${it.exigeAmostra && /sim/i.test(it.exigeAmostra)?' · <b style="color:var(--warning);">exige amostra</b>':''}
           </div>
-          ${licBotaoSugestoesHtml(l, it, i)}
+          ${l.respostaIA ? '' : licBotaoSugestoesHtml(l, it, i)}
         </div>
         ${(()=>{
           /* O edital dá o teto. Ela precisa ver os dois: quanto é por
@@ -47583,7 +47835,7 @@ function licFaltaModelosHtml(l){
   const temItens = (l.itens||[]).length > 0;
   const temModelos = !!(l.comparacao && l.comparacao.modelos && l.comparacao.modelos.length);
   if(!temItens || temModelos) return '';
-  if(licModoPergunta(l) === 'curto') return '';   /* ela pediu sem pesquisa, está certo */
+  if(licModoPergunta(l) !== 'completo') return '';   /* ela pediu sem pesquisa, está certo */
 
   return `
     <div class="lic-doc aviso" style="display:block;margin-bottom:12px;">
@@ -47595,8 +47847,8 @@ function licFaltaModelosHtml(l){
         O caminho que funciona é pedir <b>um item por vez</b>, numa mensagem curta:
       </div>
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
-        ${l.itens.map((it,i)=>`<button class="btn btn-sm" onclick="licCopiarPerguntasItem('${l.id}',${Number(it.numero)||i+1})">
-          📋 Pedir produtos do item ${String(Number(it.numero)||i+1).padStart(2,'0')}</button>`).join('')}
+        ${l.itens.map((it,i)=>`<button class="btn btn-sm" onclick="licPesquisarItem('${l.id}',${Number(it.numero)||i+1})">
+          🔎 Pesquisar produto do item ${String(Number(it.numero)||i+1).padStart(2,'0')}</button>`).join('')}
       </div>
       <small style="display:block;margin-top:8px;">Antes de colar, confira se a IA está com a busca na
         internet ligada — no ChatGPT, a opção de pesquisa na web; no Gemini, ela já navega por padrão.</small>
@@ -47886,13 +48138,24 @@ function licComparacaoHtml(l){
    que reprovou, pra ele não repetir os mesmos. */
 function licPedirMaisModelos(id, numItem){
   const l = licAchar(id); if(!l) return;
-  const item = l.itens.find(x=>Number(x.numero)===numItem);
-  if(!item){ showToast('Não achei esse item.','error'); return; }
+  const txt = licTextoPesquisaItem(l, numItem);
+  if(!txt){ showToast('Não achei esse item.','error'); return; }
+  licCopiarNaMao(txt);
+  showToast('Pedido do item copiado. Cole na mesma conversa da IA.','success');
+}
+
+/* 08/12/2026: o texto do pedido de UM item. Serve tanto para a primeira
+   pesquisa (depois da leitura do edital) quanto para pedir mais opções. */
+function licTextoPesquisaItem(l, numItem){
+  const item = (l.itens||[]).find(x=>Number(x.numero)===numItem);
+  if(!item) return '';
   const jaVistos = ((l.comparacao&&l.comparacao.modelos)||[])
     .filter(m=>(Number(m.item)||1)===numItem);
 
   const txt = [
-`Continuando a mesma dispensa. Preciso de MAIS opções só para o item ${numItem}.`,
+jaVistos.length
+  ? `Continuando a mesma dispensa. Preciso de MAIS opções só para o item ${numItem}.`
+  : `Continuando a mesma dispensa. Agora PESQUISE NA INTERNET produtos só para o item ${numItem}.`,
 ``,
 `ITEM ${numItem}: ${item.descricao||item.descricaoProposta||''}`,
 `Quantidade: ${licNumDireto(item.qtd)||1} ${item.unidade||'UND'}`,
@@ -47934,7 +48197,9 @@ jaVistos.length ? `JÁ PESQUISADOS — não repita estes:` : '',
 `número na observação, compare ele com o do edital antes do veredicto —`,
 `um critério lido por cima inverte a conclusão inteira.`,
 ``,
-`Procure mais 5 produtos DIFERENTES destes, reais, à venda no Brasil`,
+jaVistos.length
+  ? `Procure mais 5 produtos DIFERENTES destes, reais, à venda no Brasil`
+  : `Procure 5 produtos, reais, à venda no Brasil`,
 `HOJE, com link e preço visível na página (nada de "a partir de", nada`,
 `de esgotado). Pelo menos 3 têm que atender 100%; se o mercado não`,
 `tiver 3, diga isso.`,
@@ -47979,9 +48244,61 @@ licNumDireto(item.teto)>0
 `Ficha omissa é A_CONFIRMAR, nunca ATENDE.`,
 `"tituloNaPagina" e "loja" são obrigatórios em todo produto.`
   ].filter(x=>x!=='').join('\n');
+  return txt;
+}
 
-  licCopiarNaMao(txt);
-  showToast('Pergunta do item copiada. Cole na mesma conversa do ChatGPT.','success');
+/* A janela do item: copiar o pedido, colar a resposta, pronto. */
+function licPesquisarItem(id, numItem){
+  const l = licAchar(id); if(!l) return;
+  const item = (l.itens||[]).find(x=>Number(x.numero)===numItem);
+  if(!item){ showToast('Não achei esse item.','error'); return; }
+  const qtos = ((l.comparacao&&l.comparacao.modelos)||[]).filter(m=>(Number(m.item)||1)===numItem).length;
+  const velho = document.getElementById('lic-pesq-modal'); if(velho) velho.remove();
+  const mm = document.createElement('div');
+  mm.id = 'lic-pesq-modal';
+  mm.className = 'modal-overlay open';
+  mm.innerHTML = `
+    <div class="modal-box lic-ia" style="max-width:min(680px,95vw);max-height:90vh;overflow-y:auto;">
+      <h3 style="margin-top:0;">Pesquisar produto — item ${String(numItem).padStart(2,'0')}</h3>
+      <p class="help-text" style="margin-top:0;">${escapeHtml(String(item.descricao||item.descricaoProposta||'').slice(0,160))}</p>
+      ${qtos?`<div class="lic-doc" style="display:block;margin-bottom:10px;"><small>Este item já tem ${qtos} produto${qtos===1?'':'s'}. O pedido diz à IA para <b>não repetir</b> esses.</small></div>`:''}
+      <div class="passos">
+        <span><b>1</b> copie o pedido</span>
+        <span><b>2</b> cole na MESMA conversa da IA</span>
+        <span><b>3</b> cole a resposta aqui</span>
+      </div>
+      <div class="lic-doc" style="display:block;margin:10px 0;">
+        <b>A busca na internet precisa estar ligada.</b>
+        <small>Gemini: já pesquisa sozinho. Meta AI: já pesquisa sozinho. ChatGPT: ligue "Pesquisar na web".
+          Não precisa mandar o PDF de novo — ela já leu o edital nessa conversa.</small>
+      </div>
+      <button class="btn btn-primary" onclick="licPedirMaisModelos('${l.id}',${numItem})">📋 Copiar pedido do item ${String(numItem).padStart(2,'0')}</button>
+      <textarea id="lic-pesq-resposta" class="form-control" rows="6" style="margin-top:12px;width:100%;"
+        placeholder="Cole aqui o JSON que a IA respondeu"></textarea>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">
+        <button class="btn" data-fechar onclick="licFecharPesquisa()">Fechar</button>
+        <button class="btn btn-primary" onclick="licLerPesquisaItem('${l.id}',${numItem})">Ler e colocar no item</button>
+      </div>
+    </div>`;
+  document.body.appendChild(mm);
+}
+function licFecharPesquisa(){ const m = document.getElementById('lic-pesq-modal'); if(m) m.remove(); }
+function licLerPesquisaItem(id, numItem){
+  const l = licAchar(id); if(!l) return;
+  const ta = document.getElementById('lic-pesq-resposta');
+  const bruto = ta ? ta.value.trim() : '';
+  if(!bruto){ showToast('Cole a resposta da IA primeiro.','error'); return; }
+  const r = licExtrairJson(bruto);
+  if(r.erro || !r.dado){ showToast('Não consegui ler: '+(r.erro||'resposta vazia'),'error'); return; }
+  let dado = r.dado;
+  if(Array.isArray(dado)) dado = { modelos: dado };
+  const modelos = (dado.modelos||[]).map(m=>Object.assign({}, m, { item: numItem }));
+  if(!modelos.length){ showToast('A resposta veio sem nenhum produto. Peça de novo à IA.','error'); return; }
+  const perguntas = (dado.perguntasAoDistribuidor||[]).map(p=>Object.assign({}, p, { item: numItem }));
+  licAplicarRespostaIA(l, { modelos, perguntasAoDistribuidor: perguntas });
+  licFecharPesquisa();
+  showToast(`${modelos.length} produto${modelos.length===1?'':'s'} no item ${numItem}.`,'success');
+  licAbrirSugestoes(l.id, numItem);
 }
 
 function licDetalharModelo(id, idx){
@@ -71131,7 +71448,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '08/12/2026 14:03';
+const SISTEMA_VERSAO = '08/12/2026 14:43';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
