@@ -3208,6 +3208,22 @@ function menuEstrela(el, id){
   st.addEventListener('click', ev=>{ ev.preventDefault(); ev.stopPropagation(); menuFavAlternar(id); });
   el.appendChild(st);
 }
+/* 09/12/2026: "clicar num botãozinho de ajustar e poder mudar o ícone, mudar a
+   etiqueta pra cima ou pra baixo" — ordem e ícone dos atalhos, por pessoa */
+function menuFavSalvar(lista){ try{ localStorage.setItem(menuFavChave(), JSON.stringify(lista)); }catch(e){} }
+function menuFavIcones(){ try{ const v = JSON.parse(localStorage.getItem(menuFavChave() + '::icones') || '{}'); return v && typeof v === 'object' ? v : {}; }catch(e){ return {}; } }
+function menuFavIcone(id, ic){
+  const m = menuFavIcones();
+  if(ic) m[id] = ic; else delete m[id];
+  try{ localStorage.setItem(menuFavChave() + '::icones', JSON.stringify(m)); }catch(e){}
+}
+function menuFavMover(id, passo){
+  const f = menuFavoritos(), i = f.indexOf(id), j = i + passo;
+  if(i < 0 || j < 0 || j >= f.length) return;
+  [f[i], f[j]] = [f[j], f[i]];
+  menuFavSalvar(f);
+}
+function menuRotuloFav(id){ const r = menuRotuloEntrada(id); const ic = menuFavIcones()[id]; return ic ? { ic, rot: r.rot } : r; }
 function menuIrEntrada(id){
   const it = menuItem(id);
   if(it && it.membros) menuAbrirGrupo(id); else navigateTo(id);
@@ -3338,7 +3354,7 @@ function menuAjustar(){
     });
     caixa.innerHTML = vis.length ? '<div class="menu-sec menu-fav-cab"><span>⭐ Favoritos</span></div>' : '';
     vis.forEach(id=>{
-      const r = menuRotuloEntrada(id);
+      const r = menuRotuloFav(id);
       const a = document.createElement('a');
       a.href = '#'; a.className = 'nav-item menu-fav'; a.dataset.fav = id;
       a.innerHTML = '<span class="ic">' + r.ic + '</span> ' + r.rot;
@@ -4195,18 +4211,99 @@ function renderInicio(){
   try{ nome = (typeof licQuemSouEu === 'function' && licQuemSouEu()) || ''; }catch(e){}
   const h = new Date().getHours();
   const saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
-  box.innerHTML = `<div class="inicio-azul">
+  const aviso = typeof ciAvisoInicioHtml === 'function' ? ciAvisoInicioHtml() : '';
+  box.innerHTML = `<div class="inicio-grade${aviso ? ' com-aviso' : ''}"><div class="inicio-azul">
       <img class="inicio-logo" src="${inicioLogoSrc()}" alt="Mizu Materiais de Limpeza">
       <div class="inicio-ola">${saud}${nome ? ', ' + escapeHtml(String(nome).split(' ')[0].charAt(0) + String(nome).split(' ')[0].slice(1).toLowerCase()) : ''}!</div>
-      ${favs.length ? `<div class="inicio-favs">${favs.map(id=>{
-          const r = menuRotuloEntrada(id);
+      ${INICIO_AJUSTE ? inicioAjusteHtml(favs) : favs.length ? `<div class="inicio-favs">${favs.map(id=>{
+          const r = menuRotuloFav(id);
           return `<button type="button" class="inicio-fav" data-fav="${escapeAttr(id)}"><span class="ic">${r.ic}</span><span>${escapeHtml(r.rot)}</span></button>`;
         }).join('')}</div>`
         : `<div class="inicio-dica">Toque na ⭐ ao lado de um item do menu para ele aparecer aqui como atalho.</div>`}
-    </div>`;
+      ${INICIO_AJUSTE ? '' : '<button type="button" class="inicio-ajustar" data-ini="ajustar">⚙ Ajustar atalhos</button>'}
+    </div>${aviso}</div>`;
   box.querySelectorAll('[data-fav]').forEach(b=>b.addEventListener('click', ()=>menuIrEntrada(b.dataset.fav)));
+  box.querySelectorAll('[data-ini]').forEach(b=>b.addEventListener('click', ev=>{ ev.stopPropagation(); inicioAjusteAcao(b); }));
+  box.querySelectorAll('[data-ci-ir]').forEach(b=>b.addEventListener('click', ()=>ciIrPara(b.dataset.ciIr)));
 }
 RENDERERS['inicio'] = renderInicio;
+let INICIO_AJUSTE = false, INICIO_ICONE_DE = '';
+const INICIO_ICONES = ['📋','🧾','💰','📦','🚚','🏛️','📸','👥','🏭','📊','📈','🛒','🧴','🧽','🧹','🏫','📅','🔔','⭐','📌','💳','🏦','📝','🗂️','⚙️','🔎','📞','✉️','🧮','🏷️','🎯','🚀'];
+/* modo de ajuste dos atalhos: mudar de lugar, trocar o ícone, tirar e pôr */
+function inicioAjusteHtml(favs){
+  const barra = document.querySelector('.sidebar');
+  const todos = barra ? [...barra.querySelectorAll('.menu-sec-corpo [data-entrada]')].filter(e=>!e.hidden).map(e=>e.dataset.entrada).filter((id, i, a)=>a.indexOf(id) === i) : [];
+  const fora = todos.filter(id=>favs.indexOf(id) < 0);
+  return `<div class="inicio-aj">
+    <div class="inicio-aj-tit">⚙ Ajustar atalhos <span>arraste o atalho (ou use ◀ ▶) pra mudar de lugar, 🎨 pra trocar o ícone, ✕ pra tirar</span></div>
+    <div class="inicio-favs">${favs.map((id, i)=>{ const r = menuRotuloFav(id);
+      return `<div class="inicio-fav aj" data-aj="${escapeAttr(id)}"><span class="ic">${r.ic}</span><span>${escapeHtml(r.rot)}</span>
+        <span class="inicio-aj-bts">
+          <button type="button" data-ini="esq" data-id="${escapeAttr(id)}" title="Mudar pra antes" ${i === 0 ? 'disabled' : ''}>◀</button>
+          <button type="button" data-ini="icone" data-id="${escapeAttr(id)}" title="Trocar o ícone">🎨</button>
+          <button type="button" data-ini="tirar" data-id="${escapeAttr(id)}" title="Tirar do Início">✕</button>
+          <button type="button" data-ini="dir" data-id="${escapeAttr(id)}" title="Mudar pra depois" ${i === favs.length - 1 ? 'disabled' : ''}>▶</button>
+        </span>
+        ${INICIO_ICONE_DE === id ? `<span class="inicio-aj-icones">${INICIO_ICONES.map(ic=>`<button type="button" data-ini="usar-icone" data-id="${escapeAttr(id)}" data-ic="${ic}">${ic}</button>`).join('')}<button type="button" data-ini="usar-icone" data-id="${escapeAttr(id)}" data-ic="" title="Voltar ao ícone do menu" style="font-size:12px;">original</button></span>` : ''}
+      </div>`; }).join('')}</div>
+    ${fora.length ? `<div class="inicio-aj-add"><select data-ini-add aria-label="Adicionar atalho"><option value="">➕ Adicionar atalho…</option>${fora.map(id=>{ const r = menuRotuloEntrada(id); return `<option value="${escapeAttr(id)}">${r.ic} ${escapeHtml(r.rot)}</option>`; }).join('')}</select></div>` : ''}
+    <button type="button" class="inicio-ajustar pronto" data-ini="pronto">✓ Pronto</button>
+  </div>`;
+}
+function inicioAjusteAcao(b){
+  const a = b.dataset.ini, id = b.dataset.id;
+  if(a === 'ajustar'){ INICIO_AJUSTE = true; INICIO_ICONE_DE = ''; }
+  else if(a === 'pronto'){ INICIO_AJUSTE = false; INICIO_ICONE_DE = ''; }
+  else if(a === 'esq') menuFavMover(id, -1);
+  else if(a === 'dir') menuFavMover(id, 1);
+  else if(a === 'icone') INICIO_ICONE_DE = INICIO_ICONE_DE === id ? '' : id;
+  else if(a === 'usar-icone'){ menuFavIcone(id, b.dataset.ic); INICIO_ICONE_DE = ''; }
+  else if(a === 'tirar'){ menuFavSalvar(menuFavoritos().filter(x=>x !== id)); }
+  if(typeof menuAjustar === 'function') menuAjustar();
+  renderInicio();
+}
+/* "quero poder arrastar o ícone": no modo de ajuste, segurar e arrastar (mouse ou dedo) */
+let INICIO_ARRASTO = null;
+document.addEventListener('pointerdown', e=>{
+  const el = e.target.closest && e.target.closest('.inicio-fav.aj');
+  if(!el || e.target.closest('button')) return;
+  INICIO_ARRASTO = { el, id: el.dataset.aj, x: e.clientX, y: e.clientY, mexeu: false };
+  try{ el.setPointerCapture(e.pointerId); }catch(_){}
+});
+document.addEventListener('pointermove', e=>{
+  const a = INICIO_ARRASTO; if(!a) return;
+  if(!a.mexeu && Math.hypot(e.clientX - a.x, e.clientY - a.y) < 6) return;
+  a.mexeu = true; a.el.classList.add('arrastando');
+  e.preventDefault();
+  a.el.style.pointerEvents = 'none';
+  const alvo = document.elementFromPoint(e.clientX, e.clientY);
+  a.el.style.pointerEvents = '';
+  const sob = alvo && alvo.closest && alvo.closest('.inicio-fav.aj');
+  if(!sob || sob === a.el || sob.parentNode !== a.el.parentNode) return;
+  const r = sob.getBoundingClientRect();
+  const depois = (e.clientX - r.left) > r.width / 2 || (e.clientY - r.top) > r.height * .75;
+  sob.parentNode.insertBefore(a.el, depois ? sob.nextSibling : sob);
+}, { passive: false });
+function inicioArrastoFim(){
+  const a = INICIO_ARRASTO; INICIO_ARRASTO = null;
+  if(!a || !a.mexeu) return;
+  a.el.classList.remove('arrastando');
+  const nova = [...a.el.parentNode.querySelectorAll('.inicio-fav.aj')].map(x=>x.dataset.aj);
+  const resto = menuFavoritos().filter(id=>nova.indexOf(id) < 0);
+  menuFavSalvar(nova.concat(resto));
+  if(typeof menuAjustar === 'function') menuAjustar();
+  renderInicio();
+}
+document.addEventListener('pointerup', inicioArrastoFim);
+document.addEventListener('pointercancel', inicioArrastoFim);
+document.addEventListener('change', e=>{
+  const s = e.target.closest && e.target.closest('[data-ini-add]');
+  if(!s || !s.value) return;
+  const f = menuFavoritos(); if(f.indexOf(s.value) < 0) f.push(s.value);
+  menuFavSalvar(f);
+  if(typeof menuAjustar === 'function') menuAjustar();
+  renderInicio();
+});
 
 function inicioEstilo(){
   if(document.getElementById('inicio-estilo')) return;
@@ -4223,6 +4320,38 @@ function inicioEstilo(){
 .inicio-fav:hover{background:rgba(255,255,255,.24);}
 .inicio-fav .ic{font-size:26px;line-height:1;}
 .inicio-dica{font-size:14px;opacity:.85;max-width:420px;}
+.inicio-ajustar{background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:5px 14px;font:inherit;font-size:12.5px;cursor:pointer;opacity:.8;}
+.inicio-ajustar:hover{opacity:1;background:rgba(255,255,255,.12);}
+.inicio-ajustar.pronto{opacity:1;background:#fff;color:${INICIO_AZUL};font-weight:700;font-size:14px;padding:7px 22px;margin-top:12px;}
+.inicio-aj{width:min(760px,100%);display:flex;flex-direction:column;align-items:center;gap:10px;}
+.inicio-aj-tit{font-weight:700;font-size:15px;}.inicio-aj-tit span{display:block;font-weight:400;font-size:12.5px;opacity:.85;}
+.inicio-fav.aj{cursor:grab;border-style:dashed;position:relative;touch-action:none;user-select:none;}
+.inicio-fav.aj.arrastando{cursor:grabbing;opacity:.75;background:rgba(255,255,255,.3);transform:scale(1.04);}
+.inicio-aj-bts{display:flex;gap:6px;}
+.inicio-aj-bts button,.inicio-aj-icones button{background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:8px;min-width:34px;height:32px;font:inherit;font-size:15px;cursor:pointer;}
+.inicio-aj-bts button:disabled{opacity:.3;cursor:default;}
+.inicio-aj-icones{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;background:rgba(0,0,0,.18);border-radius:10px;padding:6px;}
+.inicio-aj-icones button{min-width:32px;height:30px;font-size:17px;padding:0 4px;}
+.inicio-aj-add select{border-radius:999px;padding:7px 14px;font:inherit;font-size:14px;border:none;}
+.inicio-grade{display:flex;gap:14px;align-items:flex-start;}
+.inicio-grade>.inicio-azul{flex:1;min-width:0;}
+/* 09/12: "a tela inteira azul, com as etiquetas por cima" */
+.inicio-grade.com-aviso{background:${INICIO_AZUL};border-radius:16px;padding:14px;min-height:calc(100vh - 140px);box-sizing:border-box;}
+.inicio-grade.com-aviso>.inicio-azul{min-height:calc(100vh - 168px);padding:26px 10px;border-radius:0;}
+.inicio-grade.com-aviso .inicio-aviso{border:none;border-left:5px solid #F2B84B;box-shadow:0 6px 18px rgba(0,0,0,.18);}
+/* "o Mizu centralizado, os lembretes no lado direito" */
+@media (min-width:1101px){body:not(.cel) .inicio-grade.com-aviso{position:relative;display:block;}body:not(.cel) .inicio-grade.com-aviso .inicio-aviso{position:absolute;top:14px;right:14px;max-height:calc(50vh - 40px);overflow-y:auto;z-index:1;}}
+.inicio-aviso{width:330px;flex:none;background:#fff;border:1px solid var(--border);border-left:5px solid #0081a8;border-radius:12px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.06);}
+.inicio-aviso-tit{font-weight:700;font-size:14px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;}
+.inicio-aviso-tit span{background:#0081a8;color:#fff;border-radius:9px;font-size:12px;padding:0 8px;}
+.inicio-aviso-item{all:unset;box-sizing:border-box;display:grid;grid-template-columns:1fr auto;gap:2px 8px;width:100%;cursor:pointer;padding:7px 8px;border-radius:8px;border-top:1px solid #eef1f3;}
+.inicio-aviso-item:hover{background:#f1f7f9;}
+.inicio-aviso-item .nome{font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.inicio-aviso-item .ci-falta{font-size:12px;font-weight:700;white-space:nowrap;}
+.inicio-aviso-item .oque{grid-column:1 / -1;font-size:12px;color:var(--ink-faint);}
+.inicio-aviso-mais{all:unset;cursor:pointer;display:block;text-align:right;font-size:12.5px;color:#0081a8;margin-top:6px;}
+@media (max-width:1100px){.inicio-grade{flex-direction:column;}.inicio-aviso{width:auto;align-self:stretch;order:-1;}.inicio-grade>.inicio-azul{align-self:stretch;}}
+body.cel .inicio-grade{flex-direction:column;}body.cel .inicio-grade.com-aviso>.inicio-azul{min-height:0;}body.cel .inicio-aviso{width:auto;align-self:stretch;order:-1;}
 .sidebar .menu-inicio{margin-top:4px;}
 .sidebar .sidebar-brand{cursor:pointer;}
 body.cel .inicio-azul{min-height:calc(100vh - 170px);border-radius:14px;padding:30px 14px;}
@@ -5442,8 +5571,7 @@ function ciCardHtml(c, hist){
     assin,
     cnpj ? 'CNPJ ' + escapeHtml(cnpj) : '',
     hh.part ? `📚 ${hh.part} outra${hh.part === 1 ? '' : 's'} com o colégio · ${hh.ganhou} ganha${hh.ganhou === 1 ? '' : 's'}` : '',
-    c.origem === 'story' ? '<span class="ci-tag story" style="margin:0;">story</span>' : c.origem === 'manual' ? '<span class="ci-tag manual" style="margin:0;">à mão</span>' : '',
-    !link ? '<span class="ci-sem-link">🔗 sem link</span>' : ''
+    c.origem === 'story' ? '<span class="ci-tag story" style="margin:0;">story</span>' : c.origem === 'manual' ? '<span class="ci-tag manual" style="margin:0;">à mão</span>' : ''
   ].filter(Boolean).join('<span class="ci-sep">·</span>');
   let extra = '';
   if(c.resultado){
@@ -5453,35 +5581,49 @@ function ciCardHtml(c, hist){
   }
   if(et === 'perdeu' && (c.motivo || c.vencedor || c.precoVencedor)) extra += `<div class="ci-obj">${escapeHtml([c.motivo, c.vencedor ? 'ganhou: ' + c.vencedor : '', c.precoVencedor ? 'por ' + c.precoVencedor : ''].filter(Boolean).join(' · '))}</div>`;
 
-  const B = (acao, rot, p)=>`<button type="button" class="btn btn-sm${p ? ' btn-primary' : ''}${acao === 'descartada' ? ' ci-nao' : ''}" data-acao="${acao}">${rot}</button>`;
-  let ac = '';
-  if(et === 'novas') ac = B('potencial', '⭐ Tenho interesse', 1) + B('orcamento', '🧾 Fazer orçamento') + B('descartada', '🚫 Não vamos');
-  if(et === 'interesse') ac = B('orcamento', '🧾 Fazer orçamento', 1) + B('descartada', '🚫 Não vamos');
-  if(et === 'pronto') ac = B('enviei', '✅ Marquei como enviado', 1) + B('email', '✉️ Copiar e-mail') + B('alterar', '✏️ Alterar');
-  if(et === 'enviada') ac = B('ganhou', '🏆 Ganhamos', 1) + B('perdeu', 'Não ganhamos') + B('lembrete', '🔔 Lembrete');
-  if(et === 'ganhou' && o) ac = B('alterar', '✏️ Alterar');
+  /* 09/12/2026 (3): "no novo mostrar fazer orçamento, não vamos participar, abrir
+     o Instagram, o e-mail se tiver, o contato se tiver... pronto pra envio: marcar
+     como enviado, copiar e-mail, contato, assinar digitalmente... enviados: ganhou
+     ou perdeu no lado direito, no final... e embaixo e-mail, Instagram, contato" */
+  const B = (acao, rot, p, cls)=>`<button type="button" class="btn btn-sm${p ? ' btn-primary' : ''}${acao === 'descartada' ? ' ci-nao' : ''}${cls ? ' ' + cls : ''}" data-acao="${acao}">${rot}</button>`;
+  let ac = '', dirBtn = '';
+  if(et === 'novas') ac = B('orcamento', '🧾 Fazer orçamento', 1) + B('potencial', '⭐ Tenho interesse') + B('descartada', '🚫 Não vamos participar');
+  if(et === 'interesse') ac = B('orcamento', '🧾 Fazer orçamento', 1) + B('descartada', '🚫 Não vamos participar');
+  if(et === 'pronto') ac = B('enviei', '✅ Marcar como enviado', 1) + (o && o.assinado ? B('baixar', '⬇ Baixar PDF assinado') : B('assinar', '✍️ Assinar digital'));
+  if(et === 'enviada'){ ac = B('lembrete', '🔔 Lembrete'); dirBtn = (o ? B('analise', '👁 Ver orçamento') + B('alterar', '✏️ Editar') : '') + B('ganhou', '🏆 Ganhamos', 1) + B('perdeu', 'Não ganhamos'); }
+  if(et === 'perdeu' && o) dirBtn = B('analise', '📊 Análise do orçamento', 1);
+  if(et === 'ganhou' && o) dirBtn = B('analise', '👁 Ver orçamento');
   if(et === 'descartada' || et === 'vencida') ac = B('reconsiderar', '↩ Reconsiderar');
+  /* contatos sempre à vista (menos em Não vamos participar e Vencidas) */
+  let cont = '';
+  if(et !== 'descartada' && et !== 'vencida'){
+    cont = (link ? `<a class="btn btn-sm" href="${escapeAttr(link)}" target="_blank" rel="noopener">📸 Abrir Instagram ↗</a>` : B('link', '🔗 Colocar link (sem link)', 0, 'ci-sem-link'))
+      + (c.email ? `<button type="button" class="btn btn-sm" data-copiar="${escapeAttr(c.email)}" data-recado="E-mail copiado.">✉️ ${escapeHtml(c.email)}</button>` : '')
+      + (c.contatoNome || c.contatoTel ? `<button type="button" class="btn btn-sm" data-copiar="${escapeAttr(c.contatoTel || c.contatoNome)}" data-recado="${c.contatoTel ? 'Telefone copiado.' : 'Nome copiado.'}">📞 ${escapeHtml([c.contatoNome, c.contatoTel].filter(Boolean).join(' · '))}</button>` : '');
+  }
   const M = (acao, rot)=>`<button type="button" data-acao="${acao}">${rot}</button>`;
-  let menu = link ? `<a href="${escapeAttr(link)}" target="_blank" rel="noopener">📸 Abrir no Instagram ↗</a>${M('link', '🔗 Trocar o link do Instagram')}` : M('link', '🔗 Colocar link do Instagram');
-  if(c.email) menu += `<button type="button" data-copiar="${escapeAttr(c.email)}" data-recado="E-mail copiado.">✉️ Copiar ${escapeHtml(c.email)}</button>`;
-  if(c.contatoNome || c.contatoTel) menu += `<button type="button" data-copiar="${escapeAttr(c.contatoTel || c.contatoNome)}" data-recado="${c.contatoTel ? 'Telefone copiado.' : 'Nome copiado.'}">📞 ${escapeHtml([c.contatoNome, c.contatoTel].filter(Boolean).join(' · '))}</button>`;
+  let menu = '';
+  if(et === 'pronto') menu += M('email', '✉️ Copiar e-mail pronto (texto com assunto)');
   if(et === 'interesse') menu += M('nova', '↩ Voltar pra Novas');
-  if(o && et !== 'perdeu' && !ac.includes('data-acao="alterar"')) menu += M('alterar', '✏️ Alterar orçamento');
-  if(o && et === 'pronto') menu += M('assinar', o.assinado ? '✍️ Assinar de novo' : '✍️ Assinar digital');
-  else if(o && ['enviada','ganhou'].includes(et)) menu += M('assinar', o.assinado ? '✍️ Assinar de novo' : '✍️ Assinar digital');
-  if(o && o.assinado) menu += M('baixar', '⬇ Baixar PDF assinado');
-  if(et === 'enviada'){ menu += M('pedido', '📋 Pedir só este resultado') + M('resultado', '📥 Colar resultado') + M('alterar', '✏️ Alterar orçamento'); }
+  if(o && et !== 'enviada') menu += M('alterar', '✏️ Alterar orçamento');
+  if(o && (et === 'enviada' || et === 'ganhou') && !o.assinado) menu += M('assinar', '✍️ Assinar digital');
+  if(o && o.assinado){ if(et !== 'pronto') menu += M('baixar', '⬇ Baixar PDF assinado'); menu += M('assinar', '✍️ Assinar de novo'); }
+  if(et === 'enviada' || et === 'perdeu') menu += M('pedido', '📋 Pedir só este resultado') + M('resultado', '📥 Colar resultado');
   if(c.lembrete) menu += M('lembrete-ok', '✓ Lembrete feito');
   else if(et !== 'enviada') menu += M('lembrete', '🔔 Lembrete');
+  if(link) menu += M('link', '🔗 Trocar o link do Instagram');
   menu += M('cadastro', '✏️ Cadastro do colégio');
   menu += `<select data-mover aria-label="Mover para outra etapa"><option value="">↪ Mover para…</option>${CI_ETAPAS.filter(e=>e[0] !== '|' && e[0] !== et && (o || !['pronto','enviada'].includes(e[0]))).map(e=>`<option value="${e[0]}">${e[2] ? e[2] + '. ' : ''}${escapeHtml(e[1])}</option>`).join('')}</select>`;
 
-  return `<div class="ci-card ci-${et}" data-ci="${escapeAttr(c.id)}">
-    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div><div class="ci-dir">${dir}</div></div>
+  /* "quando sair o resultado, quero que apareça diferente — uma tira mais grossa, verde" */
+  const comRes = !!(c.resultado && c.resultado.saiu);
+  return `<div class="ci-card ci-${et}${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
+    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}<div class="ci-dir">${dir}</div></div>
     <div class="ci-l2">${l2}</div>
     <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
     ${extra}
-    <div class="ci-acoes">${ac}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details></div>
+    <div class="ci-acoes">${ac}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details>${dirBtn ? `<span class="ci-acoes-dir">${dirBtn}</span>` : ''}</div>
+    ${cont ? `<div class="ci-contatos ci-l4">${cont}</div>` : ''}
   </div>`;
 }
 /* 🔗 o link do Instagram da cotação (sem ele não entra no pedido de resultado) */
@@ -5523,6 +5665,7 @@ REGRAS — leia com atenção, não pode haver resposta trocada:
 4. Copie "ref", "escola" e "link_da_cotacao" EXATAMENTE como estão abaixo — é assim que o sistema confere.
 5. "link_resultado" é o link exato do post do resultado (https://www.instagram.com/p/...).
 6. Uma resposta para cada cotação da lista, na mesma ordem.
+7. Se o resultado mostrar o valor de CADA ITEM do vencedor (mapa de apuração, planilha), preencha "itens_vencedor"; se não mostrar, deixe [].
 
 Nossa empresa: ${DADOS_EMPRESA.nomeFantasia} (${DADOS_EMPRESA.razaoSocial}), CNPJ ${DADOS_EMPRESA.cnpj}.
 
@@ -5540,15 +5683,16 @@ FORMATO DA RESPOSTA (uma lista, mesmo que tenha só uma):
     "valor_vencedor": "R$ 0,00 (se aparecer)",
     "mizu_ganhou": false,
     "link_resultado": "https://www.instagram.com/p/...",
+    "itens_vencedor": [ { "descricao": "nome do item", "valor_unitario": "R$ 0,00" } ],
     "observacao": ""
   }
 ]`;
 }
 function ciTextoResultado(c){ return ciTextoResultados([c]); }
-function ciEnviadasComLink(){ return ciLista().filter(c=>ciEtapa(c) === 'enviada' && /^https:\/\//i.test(c.link || '')); }
-function ciPedirResultados(){
-  const l = ciEnviadasComLink();
-  if(!l.length){ showToast('Nenhuma enviada com link do Instagram. Coloque o link pelo "⋯ Mais".', 'error'); return; }
+function ciEnviadasComLink(et){ return ciLista().filter(c=>ciEtapa(c) === (et || 'enviada') && /^https:\/\//i.test(c.link || '')); }
+function ciPedirResultados(et){
+  const l = ciEnviadasComLink(et);
+  if(!l.length){ showToast('Nenhuma cotação desta etapa com link do Instagram. Coloque o link pelo botão "🔗 Colocar link".', 'error'); return; }
   ciCopiar(ciTextoResultados(l), `Pedido de ${l.length} resultado${l.length === 1 ? '' : 's'} copiado — cole no Gemini.`);
 }
 function ciPedirUmResultado(id){
@@ -5583,7 +5727,8 @@ function ciAplicarResultados(txt){
     if(saiu && linkRes && !/^https:\/\/(www\.)?instagram\.com\//i.test(linkRes)){ r.problemas.push({ rot, motivo: 'o link do resultado não é do Instagram' }); return; }
     usados.add(c.id);
     c.resultado = { saiu, vencedor: saiu ? String(v.vencedor || '').trim() : '', valor: saiu ? String(v.valor_vencedor || '').trim() : '',
-      mizu: saiu ? sn(v.mizu_ganhou) : null, link: saiu && /^https:\/\//i.test(linkRes) ? linkRes : '', obs: String(v.observacao || '').trim(), em: new Date().toISOString() };
+      mizu: saiu ? sn(v.mizu_ganhou) : null, link: saiu && /^https:\/\//i.test(linkRes) ? linkRes : '', obs: String(v.observacao || '').trim(), em: new Date().toISOString(),
+      itens: saiu && Array.isArray(v.itens_vencedor) ? v.itens_vencedor.filter(x=>x && x.descricao).slice(0, 300).map(x=>({ descricao: String(x.descricao).trim(), valor_unitario: String(x.valor_unitario == null ? '' : x.valor_unitario).trim() })) : [] };
     (saiu ? r.ok : r.naoSaiu).push(c);
   });
   if(usados.size) saveState();
@@ -5615,14 +5760,15 @@ function ciAoFecharGaveta(){
   CI_VOLTAR_AO_FECHAR = false;
   setTimeout(()=>navigateTo(CI_PAGINA), 0);
 }
-function ciBarraResultadosHtml(){
-  const env = ciLista().filter(c=>ciEtapa(c) === 'enviada');
+function ciBarraResultadosHtml(et){
+  et = et || 'enviada';
+  const env = ciLista().filter(c=>ciEtapa(c) === et);
   const com = env.filter(c=>/^https:\/\//i.test(c.link || '')).length, sem = env.length - com;
   if(!env.length) return '';
   return `<div class="ci-barra-res">
-      <button type="button" class="btn btn-sm btn-primary" data-acao="pedir-todos">📋 Pedir todos os resultados (${com} com link)</button>
+      <button type="button" class="btn btn-sm btn-primary" data-acao="pedir-todos" data-et="${et}">📋 Pedir todos os resultados (${com} com link)</button>
       <button type="button" class="btn btn-sm" data-acao="colar-todos">📥 Colar resultados</button>
-      ${sem ? `<span class="ci-sem-link">⚠️ ${sem} sem link — não entram no pedido. Use "⋯ Mais › 🔗 Colocar link".</span>` : ''}</div>`;
+      ${sem ? `<span class="ci-sem-link">⚠️ ${sem} sem link — não entram no pedido. Use o botão "🔗 Colocar link" no cartão.</span>` : ''}</div>`;
 }
 function renderCotacoesInstagram(){
   ciEstilo();
@@ -5683,7 +5829,7 @@ function renderCotacoesInstagram(){
     ${lembretes.length ? `<div class="ci-lemb">${lembretes.map(c=>`<div class="ci-lemb-item">🔔 <b>${escapeHtml(orcDataHoraCurta(c.lembrete.quando))}</b> · ${escapeHtml(c.escola || '')}: ${escapeHtml(c.lembrete.txt || '')}
         <button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="ir">Ver</button><button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="lembrete-ok">✓ Feito</button></div>`).join('')}</div>` : ''}
     <div class="lic-trilha" style="position:static;"><div class="lic-abas">${abas}</div></div>
-    ${CI_ABA === 'enviada' ? ciBarraResultadosHtml() : ''}
+    ${(CI_ABA === 'enviada' || CI_ABA === 'perdeu') ? ciBarraResultadosHtml(CI_ABA) : ''}
     <div id="ci-lista">${daAba.length ? daAba.map(c=>ciCardHtml(c, histDe(c))).join('')
       : `<div class="empty-state"><div class="ic">📸</div><p>${todas.length ? (f ? 'Nenhuma cotação com esse filtro nesta etapa.' : 'Nada nesta etapa.') : 'Nenhuma cotação ainda. Peça a busca ao Meta AI (botão "📋 Texto pro Meta AI") e cole a resposta em "📥 Colar do Meta AI".'}</p></div>`}</div>`;
   box.querySelector('#ci-btn-colar').onclick = ciAbrirColar;
@@ -5700,7 +5846,7 @@ function renderCotacoesInstagram(){
   box.onclick = ev=>{
     box.querySelectorAll('details.ci-mais[open]').forEach(d=>{ if(!d.contains(ev.target) || ev.target.closest('.ci-menu button')) d.open = false; });
     const b = ev.target.closest('button'); if(!b || !box.contains(b)) return;
-    if(b.dataset.acao === 'pedir-todos'){ ciPedirResultados(); return; }
+    if(b.dataset.acao === 'pedir-todos'){ ciPedirResultados(b.dataset.et); return; }
     if(b.dataset.acao === 'colar-todos'){ ciColarResultados(); return; }
     if(b.dataset.copiar){ ciCopiar(b.dataset.copiar, b.dataset.recado); return; }
     const a = b.dataset.acao; if(!a) return;
@@ -5728,6 +5874,7 @@ function renderCotacoesInstagram(){
     else if(a === 'assinar') ciAssinar(id);
     else if(a === 'baixar'){ if(o) orcBaixarAssinado(o.id); }
     else if(a === 'cadastro') ciCadastro(id);
+    else if(a === 'analise') ciAnalise(id);
   };
 }
 RENDERERS[CI_PAGINA] = renderCotacoesInstagram;
@@ -5762,6 +5909,12 @@ function ciEstilo(){
 .ci-obj{font-size:12.5px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-soft);}
 .ci-acoes .btn{padding:3px 9px;font-size:12px;}
 .ci-acoes{margin-top:6px;}
+.ci-acoes-dir{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
+.ci-card.ci-com-resultado{border-left:9px solid #2E7D5B;background:#f2faf4;}
+.ci-tag-res{flex:none;background:#2E7D5B;color:#fff;font-size:11px;font-weight:700;border-radius:9px;padding:1px 8px;white-space:nowrap;}
+.ci-card.ci-destaque{box-shadow:0 0 0 3px #0081a8;}
+.ci-l4{margin-top:5px;}
+.ci-l4 .btn{padding:2px 8px;font-size:11.5px;}
 .ci-mais{position:relative;}
 .ci-mais summary{list-style:none;cursor:pointer;}
 .ci-mais summary::-webkit-details-marker{display:none;}
@@ -5794,6 +5947,182 @@ function ciEstilo(){
 .ci-modal .ci-erro{color:var(--negative);font-weight:600;margin-top:6px;}
 `;
   document.head.appendChild(s);
+}
+/* 09/12/2026 (4): "ver o nosso orçamento, mostrando o lucro, o custo, valor
+   unitário, custo unitário... um relatório bem especial, bem diferente, pra
+   entender o que a gente usou, orçou e o que a gente perdeu" */
+function ciMoeda(v){
+  if(typeof v === 'number') return v;
+  let s = String(v == null ? '' : v).replace(/[^\d,.\-]/g, '');
+  if(!s) return null;
+  if(s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+  const n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+/* os números do orçamento (escolar: custo + % ; comum: preço e custo do item) */
+function ciNumerosOrcamento(o){
+  if(o && o.escolar && Array.isArray(o.escolar.itens) && o.escolar.itens.length){
+    const e = o.escolar;
+    const itens = e.itens.map(it=>{ const qtd = orcEscNum(it.qtd), custo = orcEscNum(it.custo), venda = orcEscVenda(it);
+      return { desc: String(it.descricao || it.nome || '').trim(), un: it.unidade || '', qtd, custo, pct: orcEscNum(it.pct), venda, total: venda * qtd, lucro: (venda - custo) * qtd }; });
+    const k = orcEscContas(e);
+    return { itens, venda: k.venda, custo: k.custo, fretes: k.fretes, comissao: k.comissao, imposto: k.imposto, lucro: k.lucro, margem: k.margem,
+      pctDespesa: orcEscNum(e.comissaoPct) + orcEscNum(e.impostoPct) };
+  }
+  const itens = ((o && o.itens) || []).map(it=>{ const qtd = Number(it.qtd) || 0, venda = Number(it.precoUnit) || 0, custo = Number(it.custo) || 0;
+    return { desc: String(it.nome || it.descricao || '').trim(), un: it.unidade || '', qtd, custo, pct: custo ? (venda / custo - 1) * 100 : 0, venda, total: venda * qtd, lucro: (venda - custo) * qtd }; });
+  const venda = itens.reduce((s,i)=>s + i.total, 0), custo = itens.reduce((s,i)=>s + i.custo * i.qtd, 0);
+  return { itens, venda, custo, fretes: 0, comissao: 0, imposto: 0, lucro: venda - custo, margem: venda ? (venda - custo) / venda * 100 : 0, pctDespesa: 0 };
+}
+function ciAnaliseHtml(c){
+  const o = ciOrc(c); if(!o) return '';
+  const N = ciNumerosOrcamento(o);
+  const r = c.resultado || {};
+  const venc = ciMoeda(c.precoVencedor) != null ? ciMoeda(c.precoVencedor) : ciMoeda(r.valor);
+  const quem = c.vencedor || r.vencedor || '';
+  const M = v=>escapeHtml(fmtMoney(v || 0));
+  const P = v=>escapeHtml((Math.round((v || 0) * 10) / 10).toLocaleString('pt-BR')) + '%';
+  const et = ciEtapa(c);
+  /* resumo lado a lado */
+  let resumo = `<div class="cia-k"><div class="l">Nosso orçamento nº ${escapeHtml(String(o.numero || ''))}</div><div class="v">${M(N.venda)}</div></div>`;
+  let dava = '';
+  if(venc != null && venc > 0){
+    const dif = N.venda - venc, pdif = N.venda ? dif / N.venda * 100 : 0;
+    resumo += `<div class="cia-k"><div class="l">${quem ? 'Ganhou: ' + escapeHtml(quem) : 'Valor do vencedor'}</div><div class="v">${M(venc)}</div></div>
+      <div class="cia-k ${dif > 0 ? 'ruim' : 'bom'}"><div class="l">Diferença</div><div class="v">${dif > 0 ? '+' : ''}${M(dif)}</div><div class="s">${dif > 0 ? 'ficamos ' + P(pdif) + ' mais caros' : dif < 0 ? 'ficamos ' + P(-pdif) + ' mais baratos' : 'mesmo valor'}</div></div>`;
+    if(dif > 0){
+      const lucroEmp = venc - N.custo - N.fretes - venc * N.pctDespesa / 100;
+      const margEmp = venc ? lucroEmp / venc * 100 : 0;
+      dava = `<div class="cia-dava ${lucroEmp > 0 ? 'bom' : 'ruim'}"><b>Dava pra ganhar?</b> Pra empatar com ${quem ? escapeHtml(quem) : 'o vencedor'} precisaria baixar <b>${M(dif)}</b> (${P(pdif)}).
+        ${lucroEmp > 0 ? `Ainda sobrariam <b>${M(lucroEmp)}</b> de lucro (margem ${P(margEmp)}) — <b>dava pra ganhar</b> abaixando a margem.`
+          : `Ficaria com <b>prejuízo de ${M(-lucroEmp)}</b> — o preço do vencedor está abaixo do nosso custo + despesas.`}</div>`;
+    }
+  }else{
+    resumo += `<div class="cia-k"><div class="l">Valor do vencedor</div><div class="v" style="color:var(--ink-faint);font-size:15px;">ainda não sabemos</div><div class="s">use "Pedir resultado" ou anote em "Não ganhamos"</div></div>`;
+  }
+  if(r.link) resumo += `<div class="cia-k"><div class="l">Resultado</div><div class="v" style="font-size:14px;"><a href="${escapeAttr(r.link)}" target="_blank" rel="noopener">ver no Instagram ↗</a></div></div>`;
+  /* onde foi o preço */
+  const partes = [['Custo dos produtos', N.custo, '#7f8c95'], ['Fretes', N.fretes, '#b0a27a'], ['Comissão + imposto', N.comissao + N.imposto, '#c9a14a'], ['Lucro', Math.max(0, N.lucro), '#2E7D5B']];
+  const barra = N.venda > 0 ? `<div class="cia-barra">${partes.filter(p=>p[1] > 0).map(p=>`<span style="width:${(p[1] / N.venda * 100).toFixed(2)}%;background:${p[2]};" title="${escapeAttr(p[0] + ': ' + fmtMoney(p[1]))}"></span>`).join('')}</div>
+    <div class="cia-leg">${partes.map(p=>`<span><i style="background:${p[2]};"></i>${escapeHtml(p[0])}: <b>${M(p[1])}</b> (${P(N.venda ? p[1] / N.venda * 100 : 0)})</span>`).join('')}</div>` : '';
+  /* item por item (com o preço do vencedor quando o resultado trouxer) */
+  const itensV = Array.isArray(r.itens) ? r.itens : [];
+  const precoV = desc=>{ const a = ciNorm(desc); if(!a) return null;
+    const x = itensV.find(i=>{ const b = ciNorm(i.descricao); return b && (a === b || (b.length >= 6 && a.includes(b)) || (a.length >= 6 && b.includes(a))); });
+    return x ? ciMoeda(x.valor_unitario) : null; };
+  const temV = N.itens.some(i=>precoV(i.desc) != null);
+  const linhas = N.itens.map(i=>{ const pv = temV ? precoV(i.desc) : null; const caro = pv != null && i.venda > pv;
+    return `<tr class="${caro ? 'caro' : ''}"><td>${escapeHtml(i.desc)}</td><td>${escapeHtml(String(i.un))}</td><td class="n">${escapeHtml(String(i.qtd).replace('.', ','))}</td>
+      <td class="n">${M(i.custo)}</td><td class="n">${P(i.pct)}</td><td class="n">${M(i.venda)}</td><td class="n">${M(i.total)}</td><td class="n">${M(i.lucro)}</td>
+      ${temV ? `<td class="n">${pv != null ? M(pv) : '—'}</td><td class="n">${pv != null ? (caro ? '+' : '') + M(i.venda - pv) : '—'}</td>` : ''}</tr>`; }).join('');
+  const quando = [o.data ? 'orçado em ' + fmtDate(o.data) : '', o.enviadoEm ? 'enviado ' + orcDataHoraCurta(o.enviadoEm) : '', o.vendedor ? 'vendedor ' + o.vendedor : ''].filter(Boolean).join(' · ');
+  return `<div class="cia">
+    <div class="cia-topo"><div><b>${escapeHtml(c.escola || '')}</b><div class="cia-sub">${escapeHtml([c.cidade, c.cnpj ? 'CNPJ ' + c.cnpj : ''].filter(Boolean).join(' · '))}</div>
+      <div class="cia-sub">${escapeHtml(quando)}</div></div>
+      <span class="ci-tag ${et === 'ganhou' ? 'ganhou' : et === 'perdeu' ? 'perdeu' : 'manual'}">${et === 'ganhou' ? 'ganhamos' : et === 'perdeu' ? 'não ganhamos' : 'esperando resultado'}</span></div>
+    <div class="cia-ks">${resumo}</div>
+    ${dava}
+    ${c.motivo ? `<div class="cia-sub" style="margin-top:6px;">Motivo anotado: <b>${escapeHtml(c.motivo)}</b></div>` : ''}
+    <h4>Nossa precificação</h4>
+    <div class="cia-ks">
+      <div class="cia-k"><div class="l">Venda</div><div class="v">${M(N.venda)}</div></div>
+      <div class="cia-k"><div class="l">Custo</div><div class="v">${M(N.custo)}</div></div>
+      <div class="cia-k"><div class="l">Fretes + comissão + imposto</div><div class="v">${M(N.fretes + N.comissao + N.imposto)}</div></div>
+      <div class="cia-k ${N.lucro > 0 ? 'bom' : 'ruim'}"><div class="l">Lucro</div><div class="v">${M(N.lucro)}</div><div class="s">margem ${P(N.margem)}</div></div>
+    </div>
+    ${barra}
+    <h4>Item por item${temV ? ' <span class="cia-sub">(em vermelho: onde ficamos mais caros que o vencedor)</span>' : ''}</h4>
+    <div class="cia-tab"><table><thead><tr><th>Item</th><th>Un.</th><th class="n">Qtd</th><th class="n">Custo unit.</th><th class="n">Margem</th><th class="n">Valor unit.</th><th class="n">Total</th><th class="n">Lucro</th>${temV ? '<th class="n">Vencedor unit.</th><th class="n">Diferença</th>' : ''}</tr></thead>
+      <tbody>${linhas || '<tr><td colspan="8">Sem itens.</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="6">Total</td><td class="n">${M(N.venda)}</td><td class="n">${M(N.itens.reduce((s,i)=>s + i.lucro, 0))}</td>${temV ? '<td></td><td></td>' : ''}</tr></tfoot></table></div>
+    <div class="cia-sub" style="margin-top:4px;">Lucro do item = (valor − custo) × qtd. O lucro do resumo já desconta fretes, comissão e imposto.</div>
+  </div>`;
+}
+const CI_ANALISE_CSS = `.cia{font-size:13px;}
+.cia-topo{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;}
+.cia-sub{font-size:12px;color:var(--ink-faint,#777);}
+.cia h4{margin:14px 0 6px;font-size:14px;}
+.cia-ks{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:10px;}
+.cia-k{border:1px solid var(--border,#ddd);border-radius:10px;padding:8px 10px;background:#fff;}
+.cia-k .l{font-size:11px;color:var(--ink-faint,#777);text-transform:uppercase;letter-spacing:.03em;}
+.cia-k .v{font-size:18px;font-weight:700;}
+.cia-k .s{font-size:11.5px;color:var(--ink-faint,#777);}
+.cia-k.ruim{border-color:#e8b4ae;background:#fdf3f2;}.cia-k.ruim .v{color:#C4483D;}
+.cia-k.bom{border-color:#b7dcc4;background:#f2faf4;}.cia-k.bom .v{color:#2E7D5B;}
+.cia-dava{margin-top:10px;padding:9px 12px;border-radius:10px;font-size:13.5px;line-height:1.5;}
+.cia-dava.bom{background:#f2faf4;border:1px solid #b7dcc4;}.cia-dava.ruim{background:#fdf3f2;border:1px solid #e8b4ae;}
+.cia-barra{display:flex;height:16px;border-radius:8px;overflow:hidden;margin-top:10px;background:#eee;}
+.cia-barra span{display:block;height:100%;}
+.cia-leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;margin-top:6px;}
+.cia-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px;}
+.cia-tab{overflow-x:auto;}
+.cia table{width:100%;border-collapse:collapse;font-size:12.5px;}
+.cia th,.cia td{padding:5px 6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top;}
+.cia th{font-size:11.5px;color:var(--ink-faint,#777);font-weight:600;white-space:nowrap;}
+.cia td.n,.cia th.n{text-align:right;white-space:nowrap;}
+.cia tr.caro td{background:#fdf3f2;color:#a33a30;}
+.cia tfoot td{font-weight:700;border-top:2px solid #ddd;}`;
+function ciAnalise(id){
+  const c = ciAchar(id), o = c && ciOrc(c);
+  if(!o){ showToast('Esta cotação não tem orçamento ligado.', 'error'); return; }
+  if(!document.getElementById('ci-analise-estilo')){ const s = document.createElement('style'); s.id = 'ci-analise-estilo'; s.textContent = CI_ANALISE_CSS; document.head.appendChild(s); }
+  document.getElementById('ci-modal')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'ci-modal';
+  const et = ciEtapa(c);
+  m.innerHTML = `<div class="modal-box ci-modal" style="max-width:min(980px,96vw);max-height:94vh;overflow-y:auto;">
+      <h3 style="margin-top:0;">${et === 'perdeu' ? '📊 Análise do orçamento' : '👁 Nosso orçamento'}</h3>
+      <div id="ci-analise-corpo">${ciAnaliseHtml(c)}</div>
+      <div class="modal-actions" style="flex-wrap:wrap;">
+        <button type="button" class="btn" data-m="x">Fechar</button>
+        <button type="button" class="btn" data-m="imprimir">🖨 Imprimir / salvar PDF</button>
+        ${o.assinado ? '<button type="button" class="btn" data-m="baixar">⬇ PDF assinado</button>' : ''}
+        <button type="button" class="btn btn-primary" data-m="editar">✏️ Editar orçamento</button>
+      </div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('[data-m="x"]').onclick = ()=>m.remove();
+  m.querySelector('[data-m="editar"]').onclick = ()=>{ m.remove(); ciAlterarOrcamento(id); };
+  const bx = m.querySelector('[data-m="baixar"]'); if(bx) bx.onclick = ()=>orcBaixarAssinado(o.id);
+  m.querySelector('[data-m="imprimir"]').onclick = ()=>{
+    const w = window.open('', '_blank');
+    if(!w){ showToast('O navegador bloqueou a janela de impressão.', 'error'); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Análise — orçamento ${escapeHtml(String(o.numero || ''))}</title>
+      <style>body{font-family:Arial,sans-serif;margin:24px;color:#222;}${CI_ANALISE_CSS}.ci-tag{font-size:11px;font-weight:700;border:1px solid #ccc;border-radius:9px;padding:1px 7px;}
+      a{color:#0081a8;}@media print{.cia-k,.cia-dava,.cia tr.caro td,.cia-barra span{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style></head>
+      <body><h2 style="margin:0 0 10px;">${et === 'perdeu' ? 'Análise do orçamento' : 'Nosso orçamento'} — ${escapeHtml(DADOS_EMPRESA.nomeFantasia)}</h2>${ciAnaliseHtml(c)}
+      <script>window.onload=function(){window.print()}<\/script></body></html>`);
+    w.document.close();
+  };
+}
+
+/* "quero que apareça no início do sistema, no canto direito, uma espécie de
+   lembrete do que tem que fazer: prazo, nome do colégio e o que é pra fazer
+   (enviar no e-mail); clicar e ir pra Cotações Instagram; marcou enviado, sai" */
+function ciAvisoInicioHtml(){
+  let l = [];
+  try{ l = ciLista().filter(c=>ciEtapa(c) === 'pronto'); }catch(e){ return ''; }
+  if(!l.length) return '';
+  const t = c=>{ const a = ciEnviarAte(c); return a ? a.getTime() : Infinity; };
+  l.sort((a,b)=>t(a) - t(b));
+  return `<div class="inicio-aviso">
+      <div class="inicio-aviso-tit">📸 Orçamentos pra enviar <span>${l.length}</span></div>
+      ${l.slice(0, 8).map(c=>{ const a = ciEnviarAte(c), o = ciOrc(c);
+        return `<button type="button" class="inicio-aviso-item" data-ci-ir="${escapeAttr(c.id)}">
+          <span class="nome">${escapeHtml(c.escola || '')}</span>
+          ${a ? ciFaltaHtml(a) : ''}
+          <span class="oque">✉️ Enviar por e-mail${a ? ' até ' + escapeHtml(orcDataHoraCurta(ciIsoLocal(a))) : ''}${o ? ' · nº ' + escapeHtml(String(o.numero || '')) : ''}</span></button>`; }).join('')}
+      ${l.length > 8 ? `<button type="button" class="inicio-aviso-mais" data-ci-ir="">ver todos (${l.length}) →</button>` : ''}
+    </div>`;
+}
+function ciIrPara(id){
+  CI_ABA = 'pronto'; CI_FILTRO = '';
+  navigateTo(CI_PAGINA);
+  if(!id) return;
+  setTimeout(()=>{
+    const el = document.querySelector(`.ci-card[data-ci="${CSS.escape(id)}"]`);
+    if(el){ el.scrollIntoView({ block:'center' }); el.classList.add('ci-destaque'); setTimeout(()=>el.classList.remove('ci-destaque'), 2600); }
+  }, 80);
 }
 /* ======== fim COTAÇÕES INSTAGRAM ======== */
 
@@ -72363,7 +72692,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '09/12/2026 17:09';
+const SISTEMA_VERSAO = '09/12/2026 17:56';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
