@@ -39666,6 +39666,7 @@ function renderPortalLicitacoes(){
   setTimeout(()=>{ try{ licCompletarIncompletas(false); }catch(e){} }, 1500);
   licArrumarLinksAntigos();
   licMigrarCertidoesAntigas();
+  licLimparFantasmas();
   inicializarFiltrosDataLicitacoes();
   const box = document.getElementById('licitacoes-content');
   if(!box) return;
@@ -39790,6 +39791,7 @@ function licTrilhaHtml(){
 
   const partes = [];
   LIC_ABAS.forEach((a,i)=>{
+    if(a.id==='encerradas' && !LIC_ENC_AUTOMATICO && licAba!=='encerradas') return;
     const ehPasso = passos.indexOf(a.id) >= 0;
     const anteriorEraPasso = i>0 && passos.indexOf(LIC_ABAS[i-1].id) >= 0;
     if(ehPasso && anteriorEraPasso) partes.push('<span class="seta">›</span>');
@@ -42671,11 +42673,48 @@ function licTriarSelecionadas(interesse){
   renderPortalLicitacoes();
   showToast(interesse ? `${ids.length} foram para Em análise.` : `${ids.length} descartadas.`, 'success');
 }
+/* 09/12/2026: a sincronização trazia de volta pra Oportunidades uma cópia
+   vazia de dispensa que JÁ é processo (mesmo id). "Tenho interesse" nela
+   criava um segundo processo com o mesmo id; "tirar da lista" mandava a
+   cópia pra lixeira. Agora a cópia é reconhecida e some sozinha. */
+function licProcessoDaOportunidade(o){
+  if(!o) return null;
+  const chave = licChaveOportunidade(o);
+  return (STATE.licitacoes||[]).find(l => l.id === o.id || licChaveOportunidade(l) === chave) || null;
+}
+function licLimparFantasmas(){
+  const rev = STATE.licitacoesRevisao;
+  if(!Array.isArray(rev) || !rev.length) return 0;
+  const fica = rev.filter(o => !licProcessoDaOportunidade(o));
+  const tirou = rev.length - fica.length;
+  if(tirou){
+    STATE.licitacoesRevisao = fica;
+    licSelecionadas = new Set([...licSelecionadas].filter(id => fica.some(o => o.id === id)));
+    if(typeof nuvemAutorizarExclusoes === 'function') nuvemAutorizarExclusoes(60);
+    saveState();
+  }
+  return tirou;
+}
+
 function licTriar(id, interesse, emLote){
   const i = (STATE.licitacoesRevisao||[]).findIndex(o=>o.id===id);
   if(i<0) return;
   const o = STATE.licitacoesRevisao[i];
   STATE.licitacoesRevisao.splice(i,1);
+  const jaEProcesso = licProcessoDaOportunidade(o);
+  if(jaEProcesso){
+    /* era cópia: não cria outro processo nem manda nada pra lixeira */
+    if(emLote) return;
+    saveState();
+    if(interesse){
+      showToast('Essa dispensa já está no sistema — abrindo ela.', 'info');
+      licLevarAte(jaEProcesso.id, (LIC_ETAPAS[jaEProcesso.etapa]||{}).aba || 'analise');
+    }else{
+      renderPortalLicitacoes();
+      showToast('Era uma cópia repetida — o processo continua no lugar dele.', 'info');
+    }
+    return;
+  }
   if(interesse){
     licNormalizar(o);
     o.etapa = 'analise';
@@ -43307,8 +43346,14 @@ let licEncFiltro = 'todas';
 let LIC_RES_RODANDO = false;
 
 function licEstaEncerrada(l){ try{ return !!licPrazoInfo(l).encerrada; }catch(e){ return false; } }
-function licPorEtapaAbertas(etapas){ return licPorEtapa(etapas).filter(l=>!licEstaEncerrada(l)); }
+/* 09/12/2026: "ele ainda não encerrou, ainda está acontecendo o pregão" —
+   o prazo do PNCP não é o fim da disputa. Nada sai da aba sozinho: a
+   dispensa fica onde está, com o aviso de prazo vencido, até elas
+   marcarem enviada ou "não vamos participar". */
+let LIC_ENC_AUTOMATICO = false;   /* os testes antigos ligam pra conferir o caminho velho */
+function licPorEtapaAbertas(etapas){ return licPorEtapa(etapas).filter(l=>!LIC_ENC_AUTOMATICO || !licEstaEncerrada(l)); }
 function licEncerradas(){
+  if(!LIC_ENC_AUTOMATICO) return [];
   return licPorEtapa(LIC_ENC_ETAPAS).filter(licEstaEncerrada)
     .sort((a,b)=>String(b.dataEncerramentoProposta||'').localeCompare(String(a.dataEncerramentoProposta||'')));
 }
@@ -43381,7 +43426,7 @@ async function licBuscarResultados(lista, automatico){
       mostrarNotificacaoGlobal('🏛️ Saiu resultado no PNCP',
         novos.length === 1 ? `${(l.orgao||'').slice(0,60)} — ${l.resultadoPncp.nossos ? '🏆 a Mizu ganhou ' + l.resultadoPncp.nossos + ' item(ns)!' : 'veja quem ganhou'}`
                            : `${novos.length} dispensas encerradas já têm resultado.`,
-        'info', ()=>{ navigateTo('licitacoes'); licIrAba(l.etapa === 'enviada' ? 'enviadas' : 'encerradas'); });
+        'info', ()=>{ navigateTo('licitacoes'); licIrAba(l.etapa === 'enviada' ? 'enviadas' : (LIC_ENC_AUTOMATICO ? 'encerradas' : ((LIC_ETAPAS[l.etapa]||{}).aba || 'analise'))); });
     }
     return saiu;
   }finally{
@@ -71664,7 +71709,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '08/12/2026 19:13';
+const SISTEMA_VERSAO = '09/12/2026 13:18';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
