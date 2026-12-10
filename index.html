@@ -5183,7 +5183,13 @@ async function ciCopiar(txt, recado){
    ========================================================= */
 /* "a questão de orçamento feito pode ser junto com orçamento pronto para enviar, só lembrar de mostrar os que vão encerrar primeiro" */
 const CI_ETAPAS = [['novas','Novas',1],['interesse','Interesse',2],['pronto','Pronto pra enviar',3],['enviada','Enviadas',4],
-  ['|'],['ganhou','🏆 Ganhamos'],['perdeu','Não ganhamos'],['descartada','🚫 Não vamos participar'],['vencida','Vencidas']];
+  ['|'],['ganhou','🏆 Ganhamos'],['finalizada','✅ Finalizadas'],['|'],['perdeu','Não ganhamos'],['descartada','🚫 Não vamos participar'],['vencida','Vencidas']];
+/* 09/12/2026: "não vamos participar e vencidas pode deixar bem escondido" — ficam no 🗄 Arquivo */
+const CI_ARQUIVO_ETAPAS = ['descartada','vencida'];
+let CI_ARQUIVO_ABERTO = false;
+const ciGanhamos = et=>et === 'ganhou' || et === 'finalizada';
+/* "quando a gente emitir a nota fiscal, automaticamente ele já vai pro menu de entregue" */
+function ciNotaDe(o){ try{ return o && typeof nfeNotaDoOrcamento === 'function' ? nfeNotaDoOrcamento(o.id) : null; }catch(e){ return null; } }
 const CI_ENVIAR_ANTES_H = 3;
 let CI_FILTRO = '';
 const CI_TEXTO_GEMINI_LER = `Leia a cotação de escola que estou mandando (print, link ou print de story do Instagram) e me responda SÓ com o JSON no final, sem texto antes ou depois.
@@ -5226,7 +5232,8 @@ function ciEtapa(c){
   if(o){
     const s = orcSituacao(o);
     if(s === 'recusado') return 'perdeu';
-    if(s === 'aprovado' || s === 'entrega' || s === 'concluida') return 'ganhou';
+    if(s === 'concluida' || ((s === 'aprovado' || s === 'entrega') && ciNotaDe(o))) return 'finalizada';
+    if(s === 'aprovado' || s === 'entrega') return 'ganhou';
     if(o.enviadoEm) return 'enviada';
     return 'pronto';
   }
@@ -5304,8 +5311,12 @@ function ciMoverPara(id, et, silencioso){
   const c = ciAchar(id); if(!c) return;
   const o = ciOrc(c);
   const nome = (CI_ETAPAS.find(e=>e[0] === et) || [])[1] || et;
-  if(o && (o.status === 'convertido' || o.vendaGeradaId) && et !== 'ganhou' && et !== 'descartada'){
+  if(o && (o.status === 'convertido' || o.vendaGeradaId) && !ciGanhamos(et) && et !== 'descartada'){
     showToast(`O orçamento nº ${o.numero} já virou venda — ele fica em Ganhamos.`, 'error'); renderCotacoesInstagram(); return;
+  }
+  if(et === 'finalizada'){
+    if(!o){ showToast('Só dá pra finalizar uma cotação com orçamento.', 'error'); renderCotacoesInstagram(); return; }
+    ciMoverPara(id, 'ganhou', true); ciMarcarEntregue(id); return;
   }
   if(!o && ['feito','pronto','enviada'].includes(et)){
     showToast('Essa etapa precisa de orçamento — use "🧾 Fazer orçamento".', 'error'); renderCotacoesInstagram(); return;
@@ -5451,12 +5462,16 @@ function ciNaoGanhamos(id){
   ciModal('Não ganhamos', `<div class="ci-campos">
       <label>Motivo (opcional)<input id="ci-p-mot" class="ci-campo" placeholder="preço, prazo, documento..." value="${escapeAttr(c.motivo || '')}"></label>
       <label>Quem ganhou (opcional)<input id="ci-p-venc" class="ci-campo" value="${escapeAttr(c.vencedor || r.vencedor || '')}"></label>
-      <label>Preço de quem ganhou (opcional)<input id="ci-p-preco" class="ci-campo" inputmode="decimal" placeholder="3.500,00" value="${escapeAttr(c.precoVencedor || r.valor || '')}"></label></div>
+      <label>Preço de quem ganhou (opcional)<input id="ci-p-preco" class="ci-campo" inputmode="decimal" placeholder="3.500,00" value="${escapeAttr(c.precoVencedor || r.valor || '')}"></label>
+      <label>Link do resultado (opcional)<input id="ci-p-link" class="ci-campo" placeholder="https://www.instagram.com/p/..." value="${escapeAttr(c.linkResultado || r.link || '')}"></label></div>
       <p class="help-text">O orçamento ligado vira "Recusado" no menu Orçamentos.</p>`,
     'Salvar', m=>{
       c.motivo = m.querySelector('#ci-p-mot').value.trim();
       c.vencedor = m.querySelector('#ci-p-venc').value.trim();
       c.precoVencedor = m.querySelector('#ci-p-preco').value.trim();
+      const lk = m.querySelector('#ci-p-link').value.trim();
+      if(lk && !/^https?:\/\//i.test(lk)) return 'O link do resultado precisa começar com https://';
+      c.linkResultado = lk;
       ciMoverPara(id, 'perdeu');
     });
 }
@@ -5581,8 +5596,20 @@ function ciCardHtml(c, hist){
   if(et === 'pronto'){ const a = ciEnviarAte(c); dir = a ? ciFaltaHtml(a) + `<small>enviar até ${escapeHtml(orcDataHoraCurta(ciIsoLocal(a)))}</small>` : '<small>sem prazo — coloque no orçamento</small>'; }
   if(et === 'enviada'){ const f = o && o.enviadoEm ? ciFalta(o.enviadoEm) : null;
     dir = `<span style="color:var(--ink-soft);">✅ enviado${f ? ' há ' + escapeHtml(f.txt.replace(/^(atrasado|faltam) /, '')) : ''}</span>`; }
-  if(et === 'ganhou') dir = '<span class="ci-tag ganhou">orçamento aprovado</span>';
-  if(et === 'perdeu') dir = '<span class="ci-tag perdeu">orçamento recusado</span>';
+  if(et === 'ganhou') dir = '<span class="ci-tag ganhou">ganhamos — falta a nota / entrega</span>';
+  if(et === 'finalizada'){ const nt = ciNotaDe(o); dir = `<span class="ci-tag ganhou">✅ finalizada${nt ? ' · nota nº ' + escapeHtml(String(nt.numero || '')) : ''}</span>`; }
+  /* 09/12/2026: "em Não ganhamos, o nosso valor e o do ganhador do lado direito, maior:
+     o nosso em vermelho e o dele em verde" */
+  if(et === 'perdeu'){
+    const r0 = c.resultado || {};
+    const venc = ciMoeda(c.precoVencedor) != null ? ciMoeda(c.precoVencedor) : ciMoeda(r0.saiu ? r0.valor : '');
+    const quem = c.vencedor || (r0.saiu ? r0.vencedor : '') || '';
+    const nosso = o ? ciValor(o) : null;
+    dir = `<div class="ci-placar">
+        ${nosso != null ? `<div class="ci-pl nosso"><small>Nosso</small><b>${escapeHtml(fmtMoney(nosso))}</b></div>` : ''}
+        <div class="ci-pl venc"><small>${quem ? 'Ganhador: ' + escapeHtml(quem) : 'Ganhador'}</small><b>${venc != null && venc > 0 ? escapeHtml(fmtMoney(venc)) : '<span class="ci-pl-sem">valor ?</span>'}</b></div>
+      </div>${(c.linkResultado || r0.link) ? `<a class="ci-pl-link" href="${escapeAttr(c.linkResultado || r0.link)}" target="_blank" rel="noopener">🔗 Ver resultado ↗</a>` : ''}${nosso != null && venc > 0 ? `<small class="ci-pl-dif">${nosso > venc ? 'ficamos ' + escapeHtml(fmtMoney(nosso - venc)) + ' mais caros' : 'ficamos ' + escapeHtml(fmtMoney(venc - nosso)) + ' mais baratos'}</small>` : ''}`;
+  }
   if(et === 'descartada' || et === 'vencida') dir = prazo ? `<small>prazo ${escapeHtml(orcDataHoraCurta(prazo))}</small>` : '';
   if(c.lembrete && c.lembrete.quando) dir += `<small class="ci-lemb-mini" title="${escapeAttr(c.lembrete.txt || '')}">🔔 ${escapeHtml(orcDataHoraCurta(c.lembrete.quando))}</small>`;
   const hh = hist || { part:0, ganhou:0, valor:0 };
@@ -5603,7 +5630,7 @@ function ciCardHtml(c, hist){
     c.origem === 'story' ? '<span class="ci-tag story" style="margin:0;">story</span>' : c.origem === 'manual' ? '<span class="ci-tag manual" style="margin:0;">à mão</span>' : ''
   ].filter(Boolean).join('<span class="ci-sep">·</span>');
   let extra = '';
-  if(c.resultado){
+  if(c.resultado && !(et === 'perdeu' && !c.resultado.saiu && (c.vencedor || c.precoVencedor))){
     const r = c.resultado;
     extra += !r.saiu ? `<div class="ci-obj">📣 resultado ainda não saiu (procurado em ${escapeHtml(assinadoDataCurta(r.em))})</div>`
       : `<div class="ci-obj" style="color:var(--ink);">📣 ${r.vencedor ? `ganhou <b>${escapeHtml(r.vencedor)}</b>` : 'saiu o resultado'}${r.valor ? ' · ' + escapeHtml(r.valor) : ''}${r.mizu === true ? ' <span class="ci-ok">(diz que foi a Mizu)</span>' : ''}${r.link ? ` · <a href="${escapeAttr(r.link)}" target="_blank" rel="noopener">ver resultado no Instagram ↗</a>` : ''}</div>`;
@@ -5616,12 +5643,17 @@ function ciCardHtml(c, hist){
      ou perdeu no lado direito, no final... e embaixo e-mail, Instagram, contato" */
   const B = (acao, rot, p, cls)=>`<button type="button" class="btn btn-sm${p ? ' btn-primary' : ''}${acao === 'descartada' ? ' ci-nao' : ''}${cls ? ' ' + cls : ''}" data-acao="${acao}">${rot}</button>`;
   let ac = '', dirBtn = '';
-  if(et === 'novas') ac = B('orcamento', '🧾 Fazer orçamento', 1) + B('potencial', '⭐ Tenho interesse') + B('descartada', '🚫 Não vamos participar');
-  if(et === 'interesse') ac = B('orcamento', '🧾 Fazer orçamento', 1) + B('descartada', '🚫 Não vamos participar');
+  /* 09/12/2026: "tem interesse / não vamos participar no lado direito: interesse verde, não vamos participar vermelho" */
+  if(et === 'novas'){ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('potencial', '⭐ Tenho interesse', 0, 'ci-btn-ok') + B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
+  if(et === 'interesse'){ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
   if(et === 'pronto') ac = B('enviei', '✅ Marcar como enviado', 1) + (o && o.assinado ? B('baixar', '⬇ Baixar PDF assinado') : B('assinar', '✍️ Assinar digital'));
   if(et === 'enviada'){ ac = B('lembrete', '🔔 Lembrete'); dirBtn = (o ? B('analise', '👁 Ver orçamento') + B('alterar', '✏️ Editar') : '') + B('ganhou', '🏆 Ganhamos', 1) + B('perdeu', 'Não ganhamos'); }
   if(et === 'perdeu' && o) dirBtn = B('analise', '📊 Análise do orçamento', 1);
-  if(et === 'ganhou' && o) dirBtn = B('analise', '👁 Ver orçamento');
+  /* "lá em ganhamos tem todas aquelas opções: gerar nota fiscal, espelho... marcar que entregou" */
+  if(et === 'ganhou' && o){ ac = B('nota', '🧾 Gerar nota fiscal', 1) + B('espelho', '👁 Espelho') + B('controle', '📦 Controle de entrega');
+    dirBtn = B('analise', '👁 Ver orçamento') + B('alterar', '✏️ Alterar') + B('entregue', '✅ Marcar como entregue', 0, 'ci-btn-ok'); }
+  if(et === 'finalizada' && o){ const nt = ciNotaDe(o); ac = nt ? B('nota-pdf', `⬇ PDF da nota nº ${escapeHtml(String(nt.numero || ''))}`) : '';
+    dirBtn = B('analise', '👁 Ver orçamento'); }
   if(et === 'descartada' || et === 'vencida') ac = B('reconsiderar', '↩ Reconsiderar');
   /* contatos sempre à vista (menos em Não vamos participar e Vencidas) */
   let cont = '';
@@ -5636,8 +5668,8 @@ function ciCardHtml(c, hist){
   let menu = '';
   if(et === 'pronto') menu += M('email', '✉️ Copiar e-mail pronto (texto com assunto)');
   if(et === 'interesse') menu += M('nova', '↩ Voltar pra Novas');
-  if(o && et !== 'enviada') menu += M('alterar', '✏️ Alterar orçamento');
-  if(o && (et === 'enviada' || et === 'ganhou') && !o.assinado) menu += M('assinar', '✍️ Assinar digital');
+  if(o && et !== 'enviada' && et !== 'ganhou' && et !== 'finalizada') menu += M('alterar', '✏️ Alterar orçamento');
+  if(o && (et === 'enviada' || ciGanhamos(et)) && !o.assinado) menu += M('assinar', '✍️ Assinar digital');
   if(o && o.assinado){ if(et !== 'pronto') menu += M('baixar', '⬇ Baixar PDF assinado'); menu += M('assinar', '✍️ Assinar de novo'); }
   if(et === 'enviada' || et === 'perdeu') menu += M('pedido', '📋 Pedir só este resultado') + M('resultado', '📥 Colar resultado');
   if(c.lembrete) menu += M('lembrete-ok', '✓ Lembrete feito');
@@ -5819,8 +5851,8 @@ function renderCotacoesInstagram(){
   /* histórico com o colégio (só as que tiveram orçamento) */
   const hist = new Map();
   todas.forEach(c=>{ const o = ciOrc(c); if(!o) return; const k = ciNorm(c.escola); if(!k) return;
-    const h = hist.get(k) || { part:0, ganhou:0, valor:0, itens:[] }; h.part++; if(etapa.get(c) === 'ganhou'){ h.ganhou++; h.valor += ciValor(o); } h.itens.push(c); hist.set(k, h); });
-  const histDe = c=>{ const h = hist.get(ciNorm(c.escola)); if(!h) return null; const eu = h.itens.includes(c); const g = eu && etapa.get(c) === 'ganhou';
+    const h = hist.get(k) || { part:0, ganhou:0, valor:0, itens:[] }; h.part++; if(ciGanhamos(etapa.get(c))){ h.ganhou++; h.valor += ciValor(o); } h.itens.push(c); hist.set(k, h); });
+  const histDe = c=>{ const h = hist.get(ciNorm(c.escola)); if(!h) return null; const eu = h.itens.includes(c); const g = eu && ciGanhamos(etapa.get(c));
     return { part: h.part - (eu ? 1 : 0), ganhou: h.ganhou - (g ? 1 : 0), valor: h.valor - (g ? ciValor(ciOrc(c)) : 0) }; };
   /* resumo */
   const fim = new Date(); fim.setHours(23, 59, 59, 999);
@@ -5828,13 +5860,16 @@ function renderCotacoesInstagram(){
   const lembretes = todas.filter(c=>c.lembrete && c.lembrete.quando && new Date(c.lembrete.quando) <= fim)
     .sort((a,b)=>String(a.lembrete.quando).localeCompare(String(b.lembrete.quando)));
   const mes = todayISO().slice(0, 7);
-  const ganhoMes = todas.filter(c=>etapa.get(c) === 'ganhou').reduce((s,c)=>{ const o = ciOrc(c); if(!o) return s;
+  const ganhoMes = todas.filter(c=>ciGanhamos(etapa.get(c))).reduce((s,c)=>{ const o = ciOrc(c); if(!o) return s;
     return String(c.ganhouEm || o.data || '').slice(0, 7) === mes ? s + ciValor(o) : s; }, 0);
   /* trilha */
   let abas = '', antes = null;
+  const arqN = CI_ARQUIVO_ETAPAS.reduce((s,e)=>s + (cont[e] || 0), 0);
+  const arqAberto = CI_ARQUIVO_ABERTO || CI_ARQUIVO_ETAPAS.includes(CI_ABA);
   CI_ETAPAS.forEach(([e, r, n])=>{
+    if(CI_ARQUIVO_ETAPAS.includes(e) && !arqAberto) return;
     if(e === '|'){ abas += '<span class="risco"></span>'; antes = null; return; }
-    if(n && antes) abas += '<span class="seta">›</span>';
+    if((n && antes) || e === 'finalizada') abas += '<span class="seta">›</span>';
     const cls = (e === 'pronto' && enviarHoje.length) ? 'urgente' : (e === 'enviada' && lembretes.length) ? 'atencao' : '';
     abas += `<button type="button" class="${e === CI_ABA ? 'on' : ''}" data-aba="${e}" aria-pressed="${e === CI_ABA}">${n ? `<span class="passo">${n}</span>` : ''}${r} <span class="n ${cls}">${cont[e]}</span></button>`;
     antes = n ? e : null;
@@ -5861,7 +5896,7 @@ function renderCotacoesInstagram(){
     </div>
     ${lembretes.length ? `<div class="ci-lemb">${lembretes.map(c=>`<div class="ci-lemb-item">🔔 <b>${escapeHtml(orcDataHoraCurta(c.lembrete.quando))}</b> · ${escapeHtml(c.escola || '')}: ${escapeHtml(c.lembrete.txt || '')}
         <button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="ir">Ver</button><button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="lembrete-ok">✓ Feito</button></div>`).join('')}</div>` : ''}
-    <div class="lic-trilha" style="position:static;"><div class="lic-abas">${abas}</div></div>
+    <div class="lic-trilha" style="position:static;"><div class="lic-abas">${abas}<button type="button" class="ci-arq-bt${arqAberto ? ' on' : ''}" id="ci-btn-arquivo" title="Não vamos participar e Vencidas">🗄 ${arqAberto ? 'Esconder arquivo' : 'Arquivo'} <span class="n">${arqN}</span></button></div></div>
     ${(CI_ABA === 'enviada' || CI_ABA === 'perdeu') ? ciBarraResultadosHtml(CI_ABA) : ''}
     <div id="ci-lista">${daAba.length ? daAba.map(c=>ciCardHtml(c, histDe(c))).join('')
       : `<div class="empty-state"><div class="ic">📸</div><p>${todas.length ? (f ? 'Nenhuma cotação com esse filtro nesta etapa.' : 'Nada nesta etapa.') : 'Nenhuma cotação ainda. Peça a busca ao Meta AI (botão "📋 Texto pro Meta AI") e cole a resposta em "📥 Colar do Meta AI".'}</p></div>`}</div>`;
@@ -5872,6 +5907,10 @@ function renderCotacoesInstagram(){
   const fi = box.querySelector('#ci-filtro');
   fi.oninput = ()=>{ CI_FILTRO = fi.value; const pos = fi.selectionStart; renderCotacoesInstagram(); const g = document.getElementById('ci-filtro'); if(g){ g.focus(); try{ g.setSelectionRange(pos, pos); }catch(e){} } };
   box.querySelectorAll('.lic-abas [data-aba]').forEach(b=>b.onclick = ()=>{ CI_ABA = b.dataset.aba; renderCotacoesInstagram(); });
+  box.querySelector('#ci-btn-arquivo').onclick = ()=>{
+    if(CI_ARQUIVO_ABERTO || CI_ARQUIVO_ETAPAS.includes(CI_ABA)){ CI_ARQUIVO_ABERTO = false; if(CI_ARQUIVO_ETAPAS.includes(CI_ABA)) CI_ABA = 'novas'; }
+    else CI_ARQUIVO_ABERTO = true;
+    renderCotacoesInstagram(); };
   box.querySelectorAll('details.ci-mais').forEach(d=>d.addEventListener('toggle', ()=>{ if(d.open) box.querySelectorAll('details.ci-mais[open]').forEach(x=>{ if(x !== d) x.open = false; }); }));
   box.onchange = ev=>{
     const s = ev.target.closest('[data-mover]'); if(!s || !s.value) return;
@@ -5910,6 +5949,11 @@ function renderCotacoesInstagram(){
     else if(a === 'cadastro') ciCadastro(id);
     else if(a === 'analise') ciAnalise(id);
     else if(a === 'vincular') ciVincular(id);
+    else if(a === 'nota'){ if(o) abrirOpcoesFecharVenda(o.id); }
+    else if(a === 'espelho'){ if(o) verEspelhoNfe(o.id, 55); }
+    else if(a === 'controle'){ if(o) abrirOpcoesControleEntrega(o.id); }
+    else if(a === 'entregue') ciMarcarEntregue(id);
+    else if(a === 'nota-pdf'){ const nt = ciNotaDe(o); if(nt) nfeBaixarPdfDaNota(nt.chave); }
     else if(a === 'vincular-este') ciVincularA(id, b.dataset.cli);
     else if(a === 'sug-add') ciPorNoCadastro(id, Number(b.dataset.i));
   };
@@ -5950,6 +5994,23 @@ function ciEstilo(){
 .ci-card .btn[data-acao="perdeu"]{background:#C4483D;border-color:#C4483D;color:#fff;}
 .ci-card .btn[data-acao="perdeu"]:hover{background:#a8392f;border-color:#a8392f;}
 .ci-vinc{border-style:dashed;}
+.ci-placar{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;}
+.ci-pl{display:flex;flex-direction:column;align-items:flex-end;padding:4px 10px;border-radius:8px;line-height:1.15;min-width:110px;}
+.ci-pl small{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ci-pl b{font-size:19px;}
+.ci-pl.nosso{background:#fdf0ee;color:#C4483D;border:1px solid #efc2bc;}
+.ci-pl.venc{background:#eef8f1;color:#2E7D5B;border:1px solid #b7dcc4;}
+.ci-pl-sem{font-size:13px;color:var(--ink-faint);font-weight:600;}
+.ci-pl-dif{display:block;text-align:right;font-size:11.5px;color:var(--ink-faint);margin-top:3px;}
+.ci-pl-link{display:block;text-align:right;font-size:12.5px;font-weight:700;margin-top:4px;}
+.ci-card .btn.ci-btn-ok{background:#2E7D5B;border-color:#2E7D5B;color:#fff;}
+.ci-card .btn.ci-btn-nao,.ci-card .btn.ci-nao.ci-btn-nao{background:#C4483D;border-color:#C4483D;color:#fff;}
+.orc-filtros-ci{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;}
+.orc-filtros-ci label{display:flex;gap:5px;align-items:center;cursor:pointer;white-space:nowrap;margin:0;}
+.orc-filtros-ci input{width:auto;margin:0;}
+.ci-arq-bt{margin-left:auto;background:none;border:1px dashed var(--border);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink-faint);cursor:pointer;}
+.ci-arq-bt.on{border-style:solid;color:var(--ink);}
+@media (max-width:600px){.ci-placar{justify-content:flex-start;}.ci-pl{align-items:flex-start;min-width:0;}.ci-pl b{font-size:16px;}.ci-pl-dif,.ci-pl-link{text-align:left;}}
 .ci-vinc.ok{border-style:solid;color:var(--positive);}
 .ci-sug{margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff8e6;border:1px solid #f1d9a0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12.5px;}
 .ci-sug-tit{font-weight:700;}
@@ -6086,7 +6147,7 @@ function ciAnaliseHtml(c){
   return `<div class="cia">
     <div class="cia-topo"><div><b>${escapeHtml(c.escola || '')}</b><div class="cia-sub">${escapeHtml([c.cidade, c.cnpj ? 'CNPJ ' + c.cnpj : ''].filter(Boolean).join(' · '))}</div>
       <div class="cia-sub">${escapeHtml(quando)}</div></div>
-      <span class="ci-tag ${et === 'ganhou' ? 'ganhou' : et === 'perdeu' ? 'perdeu' : 'manual'}">${et === 'ganhou' ? 'ganhamos' : et === 'perdeu' ? 'não ganhamos' : 'esperando resultado'}</span></div>
+      <span class="ci-tag ${ciGanhamos(et) ? 'ganhou' : et === 'perdeu' ? 'perdeu' : 'manual'}">${ciGanhamos(et) ? 'ganhamos' : et === 'perdeu' ? 'não ganhamos' : 'esperando resultado'}</span></div>
     <div class="cia-ks">${resumo}</div>
     ${dava}
     ${c.motivo ? `<div class="cia-sub" style="margin-top:6px;">Motivo anotado: <b>${escapeHtml(c.motivo)}</b></div>` : ''}
@@ -6294,24 +6355,46 @@ function ciSugestoesHtml(c){
 
 /* ---------- 🏫 Colégios: o relatório dos colégios deste painel ---------- */
 let CI_COL_BUSCA = '', CI_COL_ABERTO = '';
+const CI_NOME_GENERICO = new Set(['col','colegio','estadual','est','conselho','escolar','escola','escolhar','centro','ensino','de','da','do','das','dos','e','go','ce','cepi','cepmg','cee','ceja','ceeja','unidade','instituto','tempo','integral','periodo','pre','fundamental','medio','municipal','professor','professora','prof','profa','dr','dra','doutor','doutora']);
+function ciNomeMiolo(s){
+  const w = ciNorm(s).split(' ').filter(x=>x && !CI_NOME_GENERICO.has(x));
+  const k = w.join(' ');
+  return k.length >= 5 ? k : ciNorm(s);
+}
+let CI_COL_TODOS = false;
 function ciColegiosDados(){
-  const grupos = new Map();
+  /* junta quem tem o mesmo cliente, o mesmo CNPJ ou o mesmo miolo do nome */
+  const pai = new Map();
+  const acha = k=>{ while(pai.get(k) !== k){ pai.set(k, pai.get(pai.get(k))); k = pai.get(k); } return k; };
+  const junta = (a, b)=>{ [a, b].forEach(k=>{ if(!pai.has(k)) pai.set(k, k); }); const x = acha(a), y = acha(b); if(x !== y) pai.set(y, x); };
+  const chavesDe = new Map();
   ciLista().forEach(c=>{
     const cli = ciCliente(c), d = ciSoDig(c.cnpj || (cli && cli.documento));
-    const chave = cli ? 'cli:' + cli.id : d.length >= 11 ? 'cnpj:' + d : 'nome:' + ciNorm(c.escola);
-    if(!grupos.has(chave)) grupos.set(chave, { chave, cli, cots: [] });
+    /* o mesmo nome em cidades diferentes é outro colégio */
+    const cid = s=>{ const w = ciNorm(s).split(' ')[0] || ''; return w ? '|' + w : ''; };
+    const ks = ['nome:' + ciNomeMiolo(c.escola) + cid(c.cidade || (cli && (cli.cidadeEstruturada || cli.cidade)))];
+    if(cli){ ks.push('cli:' + cli.id); ks.push('nome:' + ciNomeMiolo(cli.nome) + cid(cli.cidadeEstruturada || cli.cidade || c.cidade)); }
+    if(d.length >= 11) ks.push('cnpj:' + d);
+    ks.forEach(k=>{ if(!pai.has(k)) pai.set(k, k); });
+    ks.slice(1).forEach(k=>junta(ks[0], k));
+    chavesDe.set(c.id, ks[0]);
+  });
+  const grupos = new Map();
+  ciLista().forEach(c=>{
+    const chave = acha(chavesDe.get(c.id)), cli = ciCliente(c);
+    if(!grupos.has(chave)) grupos.set(chave, { chave, cli: null, cots: [] });
     const g = grupos.get(chave); g.cots.push(c); if(cli && !g.cli) g.cli = cli;
   });
   return [...grupos.values()].map(g=>{
     const cli = g.cli, c0 = g.cots[0];
     const pri = k=>{ for(const c of g.cots){ if(c[k]) return c[k]; } return ''; };
     const orcs = g.cots.filter(c=>ciOrc(c));
-    const ganhou = g.cots.filter(c=>ciEtapa(c) === 'ganhou'), perdeu = g.cots.filter(c=>ciEtapa(c) === 'perdeu');
+    const ganhou = g.cots.filter(c=>ciGanhamos(ciEtapa(c))), perdeu = g.cots.filter(c=>ciEtapa(c) === 'perdeu');
     const sug = []; const vistos = new Set();
     g.cots.forEach(c=>ciSugestoes(c).forEach(s=>{ const k = ciTelDig(s.tel); if(!vistos.has(k)){ vistos.add(k); sug.push(Object.assign({ cot: c.id }, s)); } }));
     return {
       chave: g.chave, cli, cots: g.cots, sug,
-      nome: (cli && cli.nome) || c0.escola || '(sem nome)',
+      nome: (cli && cli.nome) || g.cots.map(c=>String(c.escola || '')).sort((a,b)=>b.length - a.length)[0] || '(sem nome)',
       cnpj: (cli && cli.documento) || pri('cnpj'),
       cidade: (cli && (cli.cidadeEstruturada || cli.cidade)) || pri('cidade'),
       email: (cli && cli.email) || pri('email'),
@@ -6347,6 +6430,7 @@ function ciColegios(){
       navigateTo(CI_PAGINA); setTimeout(()=>{ const el = document.querySelector(`.ci-card[data-ci="${CSS.escape(c.id)}"]`);
         if(el){ el.scrollIntoView({ block:'center' }); el.classList.add('ci-destaque'); setTimeout(()=>el.classList.remove('ci-destaque'), 2600); } }, 80); return; }
   });
+  m.addEventListener('change', ev=>{ if(ev.target.id !== 'ci-col-todos') return; CI_COL_TODOS = ev.target.checked; ciColegiosDesenhar(); });
   m.addEventListener('input', ev=>{ if(ev.target.id !== 'ci-col-q') return; CI_COL_BUSCA = ev.target.value; const pos = ev.target.selectionStart;
     ciColegiosDesenhar(); const q = document.getElementById('ci-col-q'); if(q){ q.focus(); try{ q.setSelectionRange(pos, pos); }catch(e){} } });
   ciColegiosDesenhar();
@@ -6359,15 +6443,17 @@ function ciColegiosDesenhar(){
   if(aberto){ corpo.innerHTML = ciColegioFichaHtml(aberto); return; }
   CI_COL_ABERTO = '';
   const q = ciNorm(CI_COL_BUSCA), dq = ciSoDig(CI_COL_BUSCA);
-  const vis = todos.filter(g=>!q || ciNorm(g.nome + ' ' + g.cidade + ' ' + g.cots.map(c=>c.escola).join(' ')).includes(q) || (dq.length >= 4 && ciSoDig(g.cnpj).includes(dq))
-    || g.cots.some(c=>{ const o = ciOrc(c); return o && dq && String(o.numero) === dq; }));
+  const semOrc = todos.filter(g=>!g.nOrc).length;
+  const vis = todos.filter(g=>(CI_COL_TODOS || g.nOrc > 0) && (!q || ciNorm(g.nome + ' ' + g.cidade + ' ' + g.cots.map(c=>c.escola).join(' ')).includes(q) || (dq.length >= 4 && ciSoDig(g.cnpj).includes(dq))
+    || g.cots.some(c=>{ const o = ciOrc(c); return o && dq && String(o.numero) === dq; })));
   const tot = k=>todos.reduce((s,g)=>s + g[k], 0);
   corpo.innerHTML = `<div class="ci-col-topo"><h3 style="margin:0;">🏫 Colégios</h3>
       <button type="button" class="btn btn-sm" data-acao="col-baixar">⬇ Baixar lista (planilha)</button>
 </div>
-    <p class="help-text" style="margin:4px 0 8px;">Só os colégios deste painel (Cotações Instagram). Clique no colégio para ver a ficha e todos os orçamentos dele.</p>
+    <p class="help-text" style="margin:4px 0 8px;">Os colégios que a gente orçou por este painel (Cotações Instagram). Clique no colégio para ver a ficha e todos os orçamentos dele.
+      <label style="display:inline-flex;gap:5px;align-items:center;margin-left:8px;cursor:pointer;"><input type="checkbox" id="ci-col-todos" style="width:auto;margin:0;" ${CI_COL_TODOS ? 'checked' : ''}> mostrar também os ${semOrc} sem orçamento</label></p>
     <div class="ci-res" style="margin-bottom:8px;">
-      <div class="k"><div class="l">Colégios</div><div class="v">${todos.length}</div></div>
+      <div class="k"><div class="l">Colégios orçados</div><div class="v">${todos.filter(g=>g.nOrc > 0).length}</div></div>
       <div class="k"><div class="l">Orçamentos</div><div class="v">${tot('nOrc')}</div></div>
       <div class="k"><div class="l">Ganhamos</div><div class="v" style="color:var(--positive);">${tot('nGanhou')}</div></div>
       <div class="k"><div class="l">Não ganhamos</div><div class="v">${tot('nPerdeu')}</div></div>
@@ -6413,7 +6499,7 @@ function ciColegioFichaHtml(g){
         const res = r.saiu ? `${r.vencedor ? 'ganhou ' + escapeHtml(r.vencedor) : 'saiu'}${r.valor ? ' · ' + escapeHtml(r.valor) : ''}` : (c.vencedor ? 'ganhou ' + escapeHtml(c.vencedor) + (c.precoVencedor ? ' · ' + escapeHtml(c.precoVencedor) : '') : '—');
         return `<tr><td>${escapeHtml(fmtDate(String((o && o.data) || c.publicado || c.criadoEm || '').slice(0, 10)))}</td><td>${o ? escapeHtml(String(o.numero || '')) : '—'}</td>
           <td class="ci-col-obj">${escapeHtml(c.objeto || '—')}</td><td class="n">${o ? M(ciValor(o)) : '—'}</td>
-          <td><span class="ci-tag ${et === 'ganhou' ? 'ganhou' : et === 'perdeu' ? 'perdeu' : 'manual'}" style="margin:0;">${escapeHtml(nomeEt[et] || et)}</span></td>
+          <td><span class="ci-tag ${ciGanhamos(et) ? 'ganhou' : et === 'perdeu' ? 'perdeu' : 'manual'}" style="margin:0;">${escapeHtml(nomeEt[et] || et)}</span></td>
           <td>${res}</td><td><button type="button" class="btn btn-sm" data-acao="col-ir" data-ci="${escapeAttr(c.id)}">Ver cartão</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
 }
@@ -6435,6 +6521,13 @@ function ciColegiosPlanilha(){
   document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 500);
   showToast('Lista dos colégios baixada (abre no Excel).', 'success');
 }
+/* ✅ Marcar como entregue: o mesmo "Entregue" do menu Orçamentos (vira venda e vai pra Finalizadas) */
+function ciMarcarEntregue(id){
+  const c = ciAchar(id), o = c && ciOrc(c); if(!o) return;
+  CI_DEPOIS_ENTREGA = id;
+  marcarEntregaConcluida(o.id);
+}
+let CI_DEPOIS_ENTREGA = '';
 /* ======== fim COTAÇÕES INSTAGRAM ======== */
 
 /* =========================================================
@@ -20487,6 +20580,7 @@ function renderOrcamentos(){
         <input type="text" id="orc-lista-busca" placeholder="Procurar cliente, número ou produto…"
                oninput="renderListaOrcamentos()"
                style="margin-left:auto;max-width:280px;flex:1 1 200px;">
+        <span id="orc-filtros-ci" class="orc-filtros-ci"></span>
         <button class="btn btn-sm" onclick="abrirConfigNfe()" title="Endereço do servidor, token e numeração da NF-e">🧾 Configurar Nota Fiscal</button>
         <button class="btn btn-sm" onclick="abrirCancelarNota()" title="Cancelar uma nota já autorizada, emitida aqui ou em outro sistema">🚫 Cancelar Nota</button>
         <button class="btn btn-sm" onclick="abrirAnaliseST()" title="Descobrir, pelas notas dos seus fornecedores, quais produtos têm substituição tributária">📥 Notas de Compra (ST)</button>
@@ -23224,8 +23318,26 @@ function orcMudarSituacao(id, nova){
   renderListaOrcamentos();
 }
 
+/* 09/12/2026: "o que foi feito pela Cotação Instagram fica escondido no menu Orçamentos;
+   uma caixinha pra mostrar, e outra pra esconder os recusados" — escolha de cada pessoa */
+function orcFiltrosChave(){ return (typeof menuFavChave === 'function' ? menuFavChave() : 'mizu_menu_favoritos::local') + '::orcFiltros'; }
+function orcFiltros(){ try{ const v = JSON.parse(localStorage.getItem(orcFiltrosChave()) || '{}'); return { mostrarCI: !!v.mostrarCI, esconderRecusados: !!v.esconderRecusados }; }catch(e){ return { mostrarCI:false, esconderRecusados:false }; } }
+function orcFiltroMudar(campo, valor){
+  const f = orcFiltros(); f[campo] = !!valor;
+  try{ localStorage.setItem(orcFiltrosChave(), JSON.stringify(f)); }catch(e){}
+  if(typeof renderListaOrcamentos === 'function') renderListaOrcamentos();
+  if(typeof orcDesenharAbas === 'function') orcDesenharAbas();
+}
+function orcIdsCotacaoInstagram(){
+  const s = new Set();
+  (Array.isArray(STATE.cotacoesInstagram) ? STATE.cotacoesInstagram : []).forEach(c=>{ if(c.orcamentoId) s.add(c.orcamentoId); });
+  return s;
+}
 function orcDaAba(aba){
-  const todos = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao);
+  const fl = orcFiltros(), ciIds = fl.mostrarCI ? null : orcIdsCotacaoInstagram();
+  const todos = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao
+    && (!ciIds || !(ciIds.has(o.id) || o.cotacaoInstagramId))
+    && (!fl.esconderRecusados || orcSituacao(o) !== 'recusado'));
   if(aba==='todos') return todos;
   if(aba==='rascunhos')  return todos.filter(o=>orcSituacao(o)==='rascunho');
   if(aba==='a_enviar')   return todos.filter(o=>orcSituacao(o)==='a_enviar');
@@ -23314,6 +23426,10 @@ function orcAbrirEscolherDiaEntrega(id){
 function renderListaOrcamentos(){
   const tbody = document.getElementById('orc-lista-body');
   if(!tbody) return;
+  const fcx = document.getElementById('orc-filtros-ci');
+  if(fcx){ const fl = orcFiltros();
+    fcx.innerHTML = `<label title="Os orçamentos feitos pelo painel Cotações Instagram ficam só lá; marque pra ver aqui também"><input type="checkbox" id="orc-mostrar-ci" ${fl.mostrarCI ? 'checked' : ''} onchange="orcFiltroMudar('mostrarCI', this.checked)"> 📸 Mostrar Cotações Instagram</label>
+      <label><input type="checkbox" id="orc-esconder-recusados" ${fl.esconderRecusados ? 'checked' : ''} onchange="orcFiltroMudar('esconderRecusados', this.checked)"> Esconder recusados</label>`; }
   atualizarOrcamentosExpirados();
   renderRelatorioSeparacaoEntrega();
   orcDesenharAbas();
@@ -27185,6 +27301,7 @@ function marcarEntregaConcluida(orcamentoId){
     saveState();
     showToast(vaiConverter ? 'Entrega confirmada e orçamento convertido em venda.' : 'Entrega confirmada.', 'success');
     renderLogistica();
+    if(typeof CI_DEPOIS_ENTREGA !== 'undefined' && CI_DEPOIS_ENTREGA){ CI_DEPOIS_ENTREGA = ''; if(typeof ciRedesenhar === 'function') ciRedesenhar(); }
     if(document.getElementById('orc-lista-body')) renderListaOrcamentos();
   }, 'Confirmar');
 }
@@ -73003,7 +73120,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '09/12/2026 20:39';
+const SISTEMA_VERSAO = '09/12/2026 21:25';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
