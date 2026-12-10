@@ -5613,7 +5613,15 @@ function ciMoverPara(id, et, silencioso){
   if(et === 'descartada'){ c.status = 'descartada'; }
   else{
     c.status = et === 'novas' ? 'nova' : 'potencial';
-    if(o && ['novas','interesse','vencida'].includes(et)){
+    if(o && o.escolar && ['novas','interesse'].includes(et)){
+      /* 10/12/2026: "marquei para voltar pra interesse, pra colocar como rascunho, porque não
+         conseguimos finalizar — perdeu todas as informações, e no menu Orçamentos ele está lá".
+         Agora o orçamento vira o rascunho do cartão (tudo que foi digitado, mesmo número) e
+         sai do menu Orçamentos até ser salvo de novo. */
+      ciOrcParaRascunho(c, o);
+      if(!silencioso) showToast(`O orçamento nº ${o.numero} virou rascunho — "✏️ Continuar orçamento" no Interesse.`, 'info');
+    }
+    else if(o && ['novas','interesse','vencida'].includes(et)){
       /* volta pra antes do orçamento: a cotação solta o orçamento, que continua no menu Orçamentos */
       c.orcamentoIdAntes = c.orcamentoId; c.orcamentoId = ''; c.pronto = false;
       if(!silencioso) showToast(`O orçamento nº ${o.numero} continua no menu Orçamentos.`, 'info');
@@ -5629,6 +5637,39 @@ function ciMoverPara(id, et, silencioso){
   saveState();
   renderCotacoesInstagram();
   if(!silencioso) showToast(`Foi pra "${nome}".`, 'success');
+}
+/* o orçamento escolar volta a ser rascunho do cartão: guarda tudo no cartão e esconde do menu */
+function ciOrcParaRascunho(c, o){
+  const s = o.escolar || {};
+  c.rascunhoOrc = {
+    idOrc: o.id, numero: o.numero, clienteId: o.clienteId, data: o.data, validadeDias: o.validadeDias || 7,
+    vendedor: o.vendedor || '', vendedorAjuda: o.vendedorAjuda || '', prazoEntrega: o.prazoEntrega || '', prazoEnvio: o.prazoEnvio || '',
+    emailEnvio: o.emailEnvio || '', responsavel: o.responsavel || '', cargo: o.cargoResponsavel || '', numeroPesquisa: o.numeroPesquisa || '',
+    observacoes: o.observacoes || '', itens: (s.itens || []).map(it=>({ ...it })), pctTodos: s.pctTodos != null ? s.pctTodos : '',
+    freteFornecedor: s.freteFornecedor || 0, freteCliente: s.freteCliente || 0,
+    comissaoPct: s.comissaoPct != null ? s.comissaoPct : ORC_ESC_COMISSAO_PADRAO, impostoPct: s.impostoPct != null ? s.impostoPct : ORC_ESC_IMPOSTO_PADRAO
+  };
+  c.rascunhoEm = new Date().toISOString();
+  o.status = 'rascunho'; o.statusEntrega = 'nenhum'; o.enviadoEm = null; o.ciRascunho = c.id;
+  c.orcamentoIdAntes = o.id; c.orcamentoId = ''; c.pronto = false;
+  if(typeof registrarAuditoria === 'function') registrarAuditoria('orcamento', `#${o.numero} voltou a ser rascunho da cotação (Cotações Instagram)`);
+}
+/* conserto dos que já perderam: cartão em Novas/Interesse que soltou um orçamento escolar
+   ainda não enviado (ficou só no menu Orçamentos) — o orçamento volta a ser o rascunho dele */
+function ciRecuperarRascunhos(){
+  let n = 0;
+  ciLista().forEach(c=>{
+    if(!c || c.orcamentoId || c.rascunhoOrc || !c.orcamentoIdAntes || c.juntadoEm || c.status === 'descartada') return;
+    if(!['novas','interesse'].includes(ciEtapa(c))) return;
+    const o = (STATE.orcamentos || []).find(x=>x.id === c.orcamentoIdAntes);
+    if(!o || !o.escolar || o.enviadoEm || o.ciRascunho) return;
+    if(!['a_enviar','aguardando'].includes(orcSituacao(o))) return;
+    /* outro cartão usando esse orçamento? então não mexe */
+    if(ciLista().some(k=>k !== c && k.orcamentoId === o.id)) return;
+    ciOrcParaRascunho(c, o); n++;
+  });
+  if(n) saveState();
+  return n;
 }
 function ciMudar(id, status){
   const et = { potencial:'interesse', nova:'novas', descartada:'descartada' }[status] || status;
@@ -5699,10 +5740,18 @@ function ciFazerOrcamento(id){
 /* 10/12/2026: "fazer orçamento... salvar como rascunho... fica no interesse com
    continuar o rascunho, debaixo do tempo e em cima do não vamos participar, ícone verde".
    O rascunho fica no cartão (sobe pela nuvem); o número é pego de novo ao continuar. */
+function orcEscRascunhoDeCotacao(e){
+  if(!e || !e.cotacaoInstagramId) return false;
+  if(!e.id) return true;
+  const o = (STATE.orcamentos || []).find(x=>x.id === e.id);
+  return !!(o && o.ciRascunho);
+}
 function orcEscGuardarRascunho(){
-  const e = ORC_ESC; if(!e || e.id || !e.cotacaoInstagramId) return;
+  const e = ORC_ESC; if(!orcEscRascunhoDeCotacao(e)) return;
   const c = ciAchar(e.cotacaoInstagramId); if(!c){ showToast('A cotação não foi encontrada.', 'error'); return; }
-  const r = JSON.parse(JSON.stringify(e)); delete r.numero; delete r.id;
+  const r = JSON.parse(JSON.stringify(e)); delete r.id;
+  /* rascunho de um orçamento que já existia: guarda qual era e o número dele */
+  if(e.id) r.idOrc = e.id; else delete r.numero;
   c.rascunhoOrc = r; c.rascunhoEm = new Date().toISOString();
   if(c.status !== 'descartada') c.status = 'potencial';
   saveState();
@@ -5718,8 +5767,12 @@ function ciContinuarOrcamento(id){
   const c = ciAchar(id); if(!c) return;
   if(!c.rascunhoOrc){ ciConfirmarColegio(id); return; }
   navigateTo('orcamentos');
-  ORC_ESC = Object.assign(orcEscNovo(), JSON.parse(JSON.stringify(c.rascunhoOrc)), { id: null, cotacaoInstagramId: c.id });
-  ORC_ESC.numero = proximoNumeroOrcamento();
+  const r = c.rascunhoOrc;
+  const oAnt = r.idOrc ? (STATE.orcamentos || []).find(x=>x.id === r.idOrc && x.ciRascunho) : null;
+  ORC_ESC = Object.assign(orcEscNovo(), JSON.parse(JSON.stringify(r)), { id: oAnt ? oAnt.id : null, cotacaoInstagramId: c.id });
+  delete ORC_ESC.idOrc;
+  /* o orçamento que voltou pra rascunho continua com o mesmo número */
+  ORC_ESC.numero = oAnt ? oAnt.numero : proximoNumeroOrcamento();
   STATE.config.orcamentoModelo = 'escolar';
   saveState();
   renderOrcamentos();
@@ -6010,6 +6063,9 @@ function ciCardHtml(c, hist){
 
   /* "quando sair o resultado, quero que apareça diferente — uma tira mais grossa, verde" */
   const comRes = !!(c.resultado && c.resultado.saiu);
+  /* 10/12/2026: "aqui no lado direito quero que mostre o valor de custo e de venda e o lucro
+     já descontando frete e tudo, bem visível, com as tiras vermelha, verde, verde claro" */
+  const luc = (o && ['pronto','enviada','ganhou','finalizada'].includes(et)) ? ciLucroHtml(o) : '';
   /* 09/12/2026: "no Novas ficou muito espaço vago" — prazo ao lado dos botões, ⋯ Mais na linha dos contatos */
   if(et === 'novas') return `<div class="ci-card ci-novas ci-compacto${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
     <div class="ci-cmp-esq">
@@ -6022,14 +6078,33 @@ function ciCardHtml(c, hist){
     <div class="ci-cmp-dir"><div class="ci-dir">${dir}</div>${dirBtn}</div>
     ${ciSugestoesHtml(c) ? `<div class="ci-cmp-sug">${ciSugestoesHtml(c)}</div>` : ''}
   </div>`;
-  return `<div class="ci-card ci-${et}${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
-    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}<div class="ci-dir">${dir}</div></div>
+  return `<div class="ci-card ci-${et}${comRes ? ' ci-com-resultado' : ''}${luc ? ' ci-com-luc' : ''}" data-ci="${escapeAttr(c.id)}">${luc ? `<div class="ci-luc-col"><div class="ci-dir">${dir}</div>${luc}</div><div class="ci-luc-esq">` : ''}
+    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}${luc ? '' : `<div class="ci-dir">${dir}</div>`}</div>
     <div class="ci-l2">${l2}</div>
     <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
     ${extra}
     <div class="ci-acoes">${ac}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details>${dirBtn ? `<span class="ci-acoes-dir">${dirBtn}</span>` : ''}</div>
     ${cont ? `<div class="ci-contatos ci-l4">${cont}</div>` : ''}
     ${et !== 'descartada' && et !== 'vencida' ? ciSugestoesHtml(c) : ''}
+  ${luc ? '</div>' : ''}</div>`;
+}
+/* As 3 tiras do lado direito: venda (verde), custo total (vermelho: produtos + frete +
+   comissão + imposto) e lucro (verde claro; vermelho forte se for prejuízo). Sem custo
+   preenchido não mostra lucro nenhum — um lucro de 100% enganaria. */
+function ciLucroHtml(o){
+  const N = ciNumerosOrcamento(o);
+  /* no orçamento escolar a venda sai do custo: sem custo, a venda também fica zerada */
+  if(!(N.venda > 0)) return '<div class="ci-luc-tiras"><div class="ci-luc sem"><small>Custo</small><b>sem custo no orçamento</b></div></div>';
+  const M = v=>escapeHtml(fmtMoney(v || 0));
+  const desp = N.fretes + N.comissao + N.imposto, custoT = N.custo + desp;
+  const det = `Produtos ${fmtMoney(N.custo)} · frete ${fmtMoney(N.fretes)} · comissão + imposto ${fmtMoney(N.comissao + N.imposto)}`;
+  const venda = `<div class="ci-luc venda"><small>Venda</small><b>${M(N.venda)}</b></div>`;
+  if(!(N.custo > 0)) return `<div class="ci-luc-tiras">${venda}<div class="ci-luc sem"><small>Custo</small><b>sem custo no orçamento</b></div></div>`;
+  const lucro = N.venda - custoT, pct = lucro / N.venda * 100;
+  const pctTxt = escapeHtml((Math.round(pct * 10) / 10).toLocaleString('pt-BR')) + '%';
+  return `<div class="ci-luc-tiras">${venda}
+    <div class="ci-luc custo" title="${escapeAttr(det)}"><small>Custo total</small><b>${M(custoT)}</b></div>
+    <div class="ci-luc ${lucro >= 0 ? 'lucro' : 'prejuizo'}" title="${escapeAttr('Já descontado: ' + det)}"><small>${lucro >= 0 ? 'Lucro' : 'Prejuízo'} · ${pctTxt}</small><b>${M(Math.abs(lucro))}</b></div>
   </div>`;
 }
 /* 🔗 o link do Instagram da cotação (sem ele não entra no pedido de resultado) */
@@ -6181,6 +6256,7 @@ function renderCotacoesInstagram(){
   if(typeof licInjetarEstilo === 'function') licInjetarEstilo();
   const box = document.getElementById('ci-content'); if(!box) return;
   ciReligar();
+  ciRecuperarRascunhos();
   ciTrazerOrcamentosEscolares();
   if(CI_ABA === 'potencial') CI_ABA = 'interesse';
   if(CI_ABA === 'enviado') CI_ABA = 'enviada';
@@ -6371,6 +6447,20 @@ body:has(#page-orcamentos.active) .orc-filtros-ci{display:flex;}
 .ci-arq-bt.on{border-style:solid;color:var(--ink);}
 @media (max-width:600px){.ci-placar{justify-content:flex-start;}.ci-pl{align-items:flex-start;min-width:0;}.ci-pl b{font-size:16px;}.ci-pl-dif,.ci-pl-link{text-align:left;}}
 .ci-vinc.ok{border-style:solid;color:var(--positive);}
+.ci-card.ci-com-luc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;}
+.ci-luc-esq{grid-column:1;grid-row:1;min-width:0;}
+.ci-luc-col{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:flex-end;gap:5px;}
+.ci-luc-tiras{display:flex;flex-direction:column;gap:4px;width:250px;}
+.ci-luc{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;border-radius:7px;border-left:6px solid;line-height:1.15;}
+.ci-luc small{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;}
+.ci-luc b{font-size:16px;white-space:nowrap;}
+.ci-luc.venda{background:#e3f4e8;border-color:#1f8a4c;color:#17663a;}
+.ci-luc.custo{background:#fdeceb;border-color:#C4483D;color:#a8392f;}
+.ci-luc.lucro{background:#effaf1;border-color:#7cc995;color:#2E7D5B;}
+.ci-luc.prejuizo{background:#C4483D;border-color:#8f2a21;color:#fff;}
+.ci-luc.sem{background:#f1f1ef;border-color:#b4b2a9;color:#6f6d66;}
+.ci-luc.sem b{font-size:12.5px;}
+@media (max-width:700px){.ci-card.ci-com-luc{grid-template-columns:1fr;}.ci-luc-col{grid-column:1;grid-row:2;align-items:stretch;margin-top:6px;}.ci-luc-tiras{width:auto;}.ci-luc-col .ci-dir{text-align:left;}}
 .ci-sug{margin-top:6px;padding:6px 8px;border-radius:8px;background:#fff8e6;border:1px solid #f1d9a0;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12.5px;}
 .ci-sug-tit{font-weight:700;}
 .ci-sug-it{display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap;}
@@ -18952,7 +19042,7 @@ function orcEscHtml(){
       </table>
       <div class="form-actions" style="margin-top:14px;">
         ${e.id ? '<button type="button" class="btn" onclick="orcEscDescartar()">Cancelar edição</button>' : '<button type="button" class="btn" onclick="orcEscDescartar()">Limpar</button>'}
-        ${!e.id && e.cotacaoInstagramId ? '<button type="button" class="btn" id="esc-rascunho" onclick="orcEscGuardarRascunho()" title="Guarda o que já foi digitado na cotação; continue depois pelo Interesse">💾 Guardar rascunho</button>' : ''}
+        ${orcEscRascunhoDeCotacao(e) ? '<button type="button" class="btn" id="esc-rascunho" onclick="orcEscGuardarRascunho()" title="Guarda o que já foi digitado na cotação; continue depois pelo Interesse">💾 Guardar rascunho</button>' : ''}
         <button type="button" class="btn btn-primary" id="esc-salvar" onclick="orcEscSalvar()">${e.id ? 'Salvar alterações' : 'Salvar orçamento'}</button>
       </div>
     </div>`;
@@ -19397,6 +19487,7 @@ function orcEscSalvar(){
     if(!o){ showToast('Orçamento não encontrado.', 'error'); ORC_ESC = null; return; }
     Object.assign(o, dados);
     if(o.status === 'pre_venda' || o.status === 'rascunho') o.status = 'pendente';
+    delete o.ciRascunho;   /* era rascunho de cotação: volta pro menu Orçamentos */
     salvo = o;
     showToast('Orçamento escolar atualizado.', 'success');
   }else{
@@ -23600,6 +23691,9 @@ function orcSituacao(o){
      "estamos aguardando dar o dia pra enviar". Com prazo de envio e sem
      o "✓ Enviei", fica em "A enviar"; depois vai pra Aguardando o cliente. */
   if(o.escolar && o.prazoEnvio && !o.enviadoEm) return 'a_enviar';
+  /* 10/12/2026: "quando está pronto pra enviar, fica no menu no modelo de falta enviar" —
+     o da Cotação Instagram ainda não enviado é A enviar mesmo sem prazo */
+  if(o.escolar && o.cotacaoInstagramId && !o.enviadoEm && (o.status === 'pendente' || !o.status)) return 'a_enviar';
   return 'aguardando';   // pendente, enviado, expirado
 }
 
@@ -23696,6 +23790,8 @@ function orcIdsCotacaoInstagram(){
 function orcDaAba(aba){
   const fl = orcFiltros(), ciIds = fl.mostrarCI ? null : orcIdsCotacaoInstagram();
   const todos = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao
+    /* 10/12/2026: "quando está em interesse, ele não vai pro menu de orçamento" */
+    && !o.ciRascunho
     && (!ciIds || !(ciIds.has(o.id) || o.cotacaoInstagramId))
     && (fl.mostrarRecusados || orcSituacao(o) !== 'recusado'));
   if(aba==='todos') return todos;
@@ -48426,6 +48522,11 @@ function licExtrairJson(bruto){
   c = c.replace(/,\s*([}\]])/g, '$1');
   /* conserto 3: comentários // que algumas IAs deixam */
   c = c.replace(/^\s*\/\/.*$/gm, '');
+  dado = tentar(c);
+  if(dado) return { dado, consertado:true };
+  /* conserto 4 (10/12/2026): sinal de polegada no meio do texto — 10" (254 mm), 1/2" (13 mm), 5" / 125.
+     Número seguido de " que NÃO fecha o texto (depois dele não vem , } ] : nem quebra de linha) */
+  c = c.replace(/(\d)"(?=[ \t]*[^\s,}\]:])/g, '$1\\"');
   dado = tentar(c);
   if(dado) return { dado, consertado:true };
 
@@ -73656,7 +73757,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '10/12/2026 13:19';
+const SISTEMA_VERSAO = '10/12/2026 18:25';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
