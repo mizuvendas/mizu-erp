@@ -1329,6 +1329,8 @@ body.orc-gaveta-travada{ overflow:hidden; }
     <div id="sug-botoes">
       <button type="button" class="btn btn-sm" onclick="sugNova()" title="Tira o print desta tela pra você marcar o que quer mudar">📸 Sugerir melhoria</button>
       <button type="button" class="btn btn-sm" onclick="navigateTo('sugestoes')" title="Ver as sugestões de todo mundo">💡 Sugestões<span class="sug-badge" id="sug-badge" style="display:none;"></span></button>
+      <!-- 09/12/2026: no menu Orçamentos, "lá em cima, embaixo de Sugerir melhoria / Sugestões" -->
+      <span id="orc-filtros-ci" class="orc-filtros-ci"></span>
     </div>
     </div>
 
@@ -5644,7 +5646,8 @@ function ciCardHtml(c, hist){
   const B = (acao, rot, p, cls)=>`<button type="button" class="btn btn-sm${p ? ' btn-primary' : ''}${acao === 'descartada' ? ' ci-nao' : ''}${cls ? ' ' + cls : ''}" data-acao="${acao}">${rot}</button>`;
   let ac = '', dirBtn = '';
   /* 09/12/2026: "tem interesse / não vamos participar no lado direito: interesse verde, não vamos participar vermelho" */
-  if(et === 'novas'){ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('potencial', '⭐ Tenho interesse', 0, 'ci-btn-ok') + B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
+  /* Novas: só decidir se tem interesse ("fazer orçamento só aparece quando a gente tiver interesse"), um botão em cima do outro */
+  if(et === 'novas') dirBtn = `<span class="ci-pilha">${B('potencial', '⭐ Tenho interesse', 0, 'ci-btn-ok ci-btn-grande') + B('descartada', '🚫 Não temos interesse', 0, 'ci-btn-nao ci-btn-grande')}</span>`;
   if(et === 'interesse'){ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
   if(et === 'pronto') ac = B('enviei', '✅ Marcar como enviado', 1) + (o && o.assinado ? B('baixar', '⬇ Baixar PDF assinado') : B('assinar', '✍️ Assinar digital'));
   if(et === 'enviada'){ ac = B('lembrete', '🔔 Lembrete'); dirBtn = (o ? B('analise', '👁 Ver orçamento') + B('alterar', '✏️ Editar') : '') + B('ganhou', '🏆 Ganhamos', 1) + B('perdeu', 'Não ganhamos'); }
@@ -5991,6 +5994,9 @@ function ciEstilo(){
 .ci-acoes .btn{padding:3px 9px;font-size:12px;}
 .ci-acoes{margin-top:6px;}
 .ci-acoes-dir{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
+.ci-pilha{display:flex;flex-direction:column;gap:6px;align-items:stretch;}
+.ci-card .btn.ci-btn-grande{font-size:14px;padding:8px 16px;font-weight:700;min-width:200px;justify-content:center;}
+.ci-card:has(.ci-pilha) .ci-acoes{align-items:flex-end;}
 .ci-card .btn[data-acao="perdeu"]{background:#C4483D;border-color:#C4483D;color:#fff;}
 .ci-card .btn[data-acao="perdeu"]:hover{background:#a8392f;border-color:#a8392f;}
 .ci-vinc{border-style:dashed;}
@@ -6004,8 +6010,10 @@ function ciEstilo(){
 .ci-pl-dif{display:block;text-align:right;font-size:11.5px;color:var(--ink-faint);margin-top:3px;}
 .ci-pl-link{display:block;text-align:right;font-size:12.5px;font-weight:700;margin-top:4px;}
 .ci-card .btn.ci-btn-ok{background:#2E7D5B;border-color:#2E7D5B;color:#fff;}
-.ci-card .btn.ci-btn-nao,.ci-card .btn.ci-nao.ci-btn-nao{background:#C4483D;border-color:#C4483D;color:#fff;}
-.orc-filtros-ci{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;}
+.ci-card .btn.ci-btn-nao,.ci-card .btn.ci-nao.ci-btn-nao{background:#C4483D;border-color:#C4483D;color:#fff!important;}
+.orc-filtros-ci{display:none;gap:12px;flex-wrap:wrap;font-size:12.5px;flex-basis:100%;justify-content:flex-end;}
+body:has(#page-orcamentos.active) .orc-filtros-ci{display:flex;}
+#sug-botoes:has(.orc-filtros-ci){flex-wrap:wrap;}
 .orc-filtros-ci label{display:flex;gap:5px;align-items:center;cursor:pointer;white-space:nowrap;margin:0;}
 .orc-filtros-ci input{width:auto;margin:0;}
 .ci-arq-bt{margin-left:auto;background:none;border:1px dashed var(--border);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink-faint);cursor:pointer;}
@@ -20580,7 +20588,6 @@ function renderOrcamentos(){
         <input type="text" id="orc-lista-busca" placeholder="Procurar cliente, número ou produto…"
                oninput="renderListaOrcamentos()"
                style="margin-left:auto;max-width:280px;flex:1 1 200px;">
-        <span id="orc-filtros-ci" class="orc-filtros-ci"></span>
         <button class="btn btn-sm" onclick="abrirConfigNfe()" title="Endereço do servidor, token e numeração da NF-e">🧾 Configurar Nota Fiscal</button>
         <button class="btn btn-sm" onclick="abrirCancelarNota()" title="Cancelar uma nota já autorizada, emitida aqui ou em outro sistema">🚫 Cancelar Nota</button>
         <button class="btn btn-sm" onclick="abrirAnaliseST()" title="Descobrir, pelas notas dos seus fornecedores, quais produtos têm substituição tributária">📥 Notas de Compra (ST)</button>
@@ -23321,7 +23328,8 @@ function orcMudarSituacao(id, nova){
 /* 09/12/2026: "o que foi feito pela Cotação Instagram fica escondido no menu Orçamentos;
    uma caixinha pra mostrar, e outra pra esconder os recusados" — escolha de cada pessoa */
 function orcFiltrosChave(){ return (typeof menuFavChave === 'function' ? menuFavChave() : 'mizu_menu_favoritos::local') + '::orcFiltros'; }
-function orcFiltros(){ try{ const v = JSON.parse(localStorage.getItem(orcFiltrosChave()) || '{}'); return { mostrarCI: !!v.mostrarCI, esconderRecusados: !!v.esconderRecusados }; }catch(e){ return { mostrarCI:false, esconderRecusados:false }; } }
+/* 09/12/2026 (noite): "como padrão mostrar tudo — marcado em todos os usuários"; desmarcar esconde */
+function orcFiltros(){ try{ const v = JSON.parse(localStorage.getItem(orcFiltrosChave()) || '{}'); return { mostrarCI: v.mostrarCI !== false, mostrarRecusados: v.mostrarRecusados !== false }; }catch(e){ return { mostrarCI:true, mostrarRecusados:true }; } }
 function orcFiltroMudar(campo, valor){
   const f = orcFiltros(); f[campo] = !!valor;
   try{ localStorage.setItem(orcFiltrosChave(), JSON.stringify(f)); }catch(e){}
@@ -23337,7 +23345,7 @@ function orcDaAba(aba){
   const fl = orcFiltros(), ciIds = fl.mostrarCI ? null : orcIdsCotacaoInstagram();
   const todos = (STATE.orcamentos||[]).filter(o=>!o.origemLicitacao
     && (!ciIds || !(ciIds.has(o.id) || o.cotacaoInstagramId))
-    && (!fl.esconderRecusados || orcSituacao(o) !== 'recusado'));
+    && (fl.mostrarRecusados || orcSituacao(o) !== 'recusado'));
   if(aba==='todos') return todos;
   if(aba==='rascunhos')  return todos.filter(o=>orcSituacao(o)==='rascunho');
   if(aba==='a_enviar')   return todos.filter(o=>orcSituacao(o)==='a_enviar');
@@ -23429,7 +23437,7 @@ function renderListaOrcamentos(){
   const fcx = document.getElementById('orc-filtros-ci');
   if(fcx){ const fl = orcFiltros();
     fcx.innerHTML = `<label title="Os orçamentos feitos pelo painel Cotações Instagram ficam só lá; marque pra ver aqui também"><input type="checkbox" id="orc-mostrar-ci" ${fl.mostrarCI ? 'checked' : ''} onchange="orcFiltroMudar('mostrarCI', this.checked)"> 📸 Mostrar Cotações Instagram</label>
-      <label><input type="checkbox" id="orc-esconder-recusados" ${fl.esconderRecusados ? 'checked' : ''} onchange="orcFiltroMudar('esconderRecusados', this.checked)"> Esconder recusados</label>`; }
+      <label title="Desmarque pra esconder os orçamentos recusados"><input type="checkbox" id="orc-mostrar-recusados" ${fl.mostrarRecusados ? 'checked' : ''} onchange="orcFiltroMudar('mostrarRecusados', this.checked)"> Mostrar recusados</label>`; }
   atualizarOrcamentosExpirados();
   renderRelatorioSeparacaoEntrega();
   orcDesenharAbas();
@@ -73120,7 +73128,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '09/12/2026 21:25';
+const SISTEMA_VERSAO = '09/12/2026 22:01';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
