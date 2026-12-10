@@ -46861,17 +46861,18 @@ function licPgPedido(l, lista){
   const j = licPgJanela();
   const itens = lista.map(x=>({ item: x.n, descricao: x.descricao, quantidade: x.qtd, unidade: x.unidade }));
   return [
-    'Pesquise PREÇOS GANHOS (homologados / adjudicados / vencedores) em compras públicas do ESTADO DE GOIÁS, somente dos últimos 12 meses: de ' + j.deTxt + ' a ' + j.ateTxt + '.',
-    'Vale: dispensas, cotações eletrônicas, pregões e licitações de prefeituras de Goiás, Governo de Goiás, Conselhos Escolares e escolas, institutos e demais órgãos com sede em Goiás.',
+    'Pesquise PREÇOS GANHOS (homologados / adjudicados / vencedores) em DISPENSAS DE LICITAÇÃO do ESTADO DE GOIÁS, somente dos últimos 12 meses: de ' + j.deTxt + ' a ' + j.ateTxt + '.',
+    'SOMENTE DISPENSAS: dispensa eletrônica ou dispensa comum (Lei 14.133/2021, art. 75). Pregão, concorrência, tomada de preços, inexigibilidade, ata de registro de preços e outras modalidades: NÃO traga.',
+    'Órgãos: prefeituras e fundos municipais de Goiás, Governo de Goiás, Câmaras, Conselhos Escolares e escolas, institutos e demais órgãos com sede em Goiás.',
     'Procure no PNCP (pncp.gov.br), Compras.gov.br, ComprasNet.GO, portais de transparência das prefeituras, Diários Oficiais e páginas/Instagram de resultado dos órgãos.',
-    'Fora de Goiás ou fora desse período: NÃO traga.',
+    'Fora de Goiás, fora desse período ou que não seja dispensa: NÃO traga.',
     '',
     'Itens que eu quero pesquisar:',
     JSON.stringify(itens, null, 2),
     '',
     'Para cada item, traga até 10 resultados de itens equivalentes (mesma especificação ou muito parecida). Não invente nada: só traga resultado com fonte e link. Se não achar, devolva a lista vazia.',
     'Responda SÓ com um bloco JSON, sem texto em volta, neste formato:',
-    '{"itens":[{"item":' + (itens[0] ? itens[0].item : 1) + ',"resultados":[{"orgao":"","cidade":"","uf":"GO","modalidade":"dispensa / pregão / cotação","numero":"","data":"AAAA-MM-DD","descricao":"descrição do item ganho","marca":"","quantidade":0,"unidade":"","valor_unitario":0,"vencedor":"","link":""}]}]}'
+    '{"itens":[{"item":' + (itens[0] ? itens[0].item : 1) + ',"resultados":[{"orgao":"","cidade":"","uf":"GO","modalidade":"dispensa eletrônica / dispensa","numero":"","data":"AAAA-MM-DD","descricao":"descrição do item ganho","marca":"","quantidade":0,"unidade":"","valor_unitario":0,"vencedor":"","link":""}]}]}'
   ].join('\n');
 }
 function licPgLista(l){
@@ -46902,7 +46903,7 @@ function licPgColar(id, n){
   m.id = 'lic-pg-modal'; m.className = 'modal-overlay open';
   m.innerHTML = `<div class="modal-box" style="max-width:min(640px,95vw);">
     <h3 style="margin-top:0;">📥 Colar a resposta do Gemini${n != null ? ' — item ' + String(n).padStart(2, '0') : ''}</h3>
-    <p class="help-text" style="margin-top:0;">Cole aqui o bloco JSON que a IA devolveu. Resultados de fora de Goiás ou de mais de 12 meses ficam separados e não entram na média.</p>
+    <p class="help-text" style="margin-top:0;">Cole aqui o bloco JSON que a IA devolveu. O que vier de fora de Goiás, de mais de 12 meses ou que não seja dispensa fica separado e não entra na média.</p>
     <textarea id="lic-pg-txt" rows="10" style="width:100%;font-family:monospace;font-size:12px;" placeholder='{"itens":[{"item":1,"resultados":[...]}]}'></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
       <button type="button" class="btn" data-pg="sair">Cancelar</button>
@@ -46936,7 +46937,8 @@ function licPgGuardar(id, bruto, n){
     const num = Number(b.item); if(!validos.has(num)) return;
     const res = (Array.isArray(b.resultados) ? b.resultados : []).map(r=>{
       const dt = licPgData(r.data), uf = String(r.uf || '').trim().toUpperCase();
-      const motivo = uf && uf !== 'GO' ? 'fora de Goiás' : dt && dt < j.de ? 'mais de 12 meses' : dt && dt > new Date(j.ate.getTime() + 864e5) ? 'data no futuro' : '';
+      const mod = String(r.modalidade || '').toLowerCase();
+      const motivo = uf && uf !== 'GO' ? 'fora de Goiás' : mod && !/dispensa/.test(mod) ? 'não é dispensa (' + String(r.modalidade).slice(0, 30) + ')' : dt && dt < j.de ? 'mais de 12 meses' : dt && dt > new Date(j.ate.getTime() + 864e5) ? 'data no futuro' : '';
       const v = licPgValor(r.valor_unitario != null ? r.valor_unitario : r.valor);
       return { orgao: String(r.orgao || ''), cidade: String(r.cidade || ''), uf: uf || 'GO', modalidade: String(r.modalidade || ''), numero: String(r.numero || ''),
         data: String(r.data || ''), descricao: String(r.descricao || ''), marca: String(r.marca || ''), quantidade: r.quantidade || '', unidade: String(r.unidade || ''),
@@ -46960,7 +46962,7 @@ function licPgHtml(l, lista){
   if(!lista.length) return '<p class="help-text">Esta dispensa ainda não tem itens. Leia o edital na aba "Pergunta para a IA" primeiro.</p>';
   return `<div class="lic-pg-topo">
       <div><h3 style="margin:0 0 4px;">💰 Preços ganhos em Goiás</h3>
-      <p class="help-text" style="margin:0;">Copie o pedido de <b>um item</b> (ou de todos), cole no Gemini, e cole a resposta de volta. Pesquisa só <b>Goiás</b>, de <b>${j.deTxt}</b> a <b>${j.ateTxt}</b> (sempre os últimos 12 meses).</p></div>
+      <p class="help-text" style="margin:0;">Copie o pedido de <b>um item</b> (ou de todos), cole no Gemini, e cole a resposta de volta. Pesquisa só <b>dispensas</b> de <b>Goiás</b>, de <b>${j.deTxt}</b> a <b>${j.ateTxt}</b> (sempre os últimos 12 meses).</p></div>
       <div class="lic-pg-bts"><button type="button" class="btn btn-sm" onclick="licPgCopiar('${l.id}')">📋 Copiar pedido de todos os itens</button>
       <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}')">📥 Colar resposta de todos</button></div>
     </div>
@@ -46975,7 +46977,7 @@ function licPgHtml(l, lista){
             <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}',${x.n})">📥 Colar resposta</button></div></div>
         ${!g ? '<div class="lic-pg-res vazio">Ainda sem pesquisa.</div>' : `<div class="lic-pg-res">
           ${r ? `<b>Ganho em Goiás (12 meses): ${r.n} resultado${r.n === 1 ? '' : 's'}</b> — menor <b>${escapeHtml(fmtMoney(r.min))}</b> · média <b class="lic-pg-media">${escapeHtml(fmtMoney(r.media))}</b> · maior <b>${escapeHtml(fmtMoney(r.max))}</b>${x.teto > 0 ? ` <small>(nosso teto por unidade: ${escapeHtml(fmtMoney(x.teto / x.qtd))})</small>` : ''}` : '<b>A IA não achou resultado de Goiás nos 12 meses.</b>'}
-          <small> · pesquisado em ${escapeHtml(assinadoDataCurta ? assinadoDataCurta(g.em) : '')}${foraN ? ` · ${foraN} separado${foraN === 1 ? '' : 's'} (fora de Goiás / do prazo)` : ''}</small>
+          <small> · pesquisado em ${escapeHtml(assinadoDataCurta ? assinadoDataCurta(g.em) : '')}${foraN ? ` · ${foraN} separado${foraN === 1 ? '' : 's'} (fora de Goiás / do prazo / não é dispensa)` : ''}</small>
           ${res.length ? `<details class="lic-pg-det"><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr><th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
             ${res.map(z=>`<tr class="${z.fora ? 'fora' : ''}"><td>${escapeHtml(z.orgao)}${z.modalidade || z.numero ? `<small>${escapeHtml([z.modalidade, z.numero].filter(Boolean).join(' '))}</small>` : ''}</td><td>${escapeHtml(z.cidade)}${z.uf && z.uf !== 'GO' ? ' / ' + escapeHtml(z.uf) : ''}</td><td style="white-space:nowrap;">${escapeHtml(licPgData(z.data) ? licPgData(z.data).toLocaleDateString('pt-BR') : z.data)}</td>
               <td>${escapeHtml(z.descricao)}${z.fora ? `<small class="lic-pg-fora">não conta: ${escapeHtml(z.fora)}</small>` : ''}</td><td>${escapeHtml(z.marca)}</td><td style="text-align:right;white-space:nowrap;">${z.valor > 0 ? escapeHtml(fmtMoney(z.valor)) : '—'}</td><td>${escapeHtml(z.vencedor)}</td>
@@ -73321,7 +73323,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '09/12/2026 22:19';
+const SISTEMA_VERSAO = '09/12/2026 22:53';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
