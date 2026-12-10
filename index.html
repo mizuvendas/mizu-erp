@@ -5292,6 +5292,20 @@ function ciCliente(c){
   const n = ciNorm(c.escola); if(!n) return null;
   return cl.find(k=>ciNorm(k.nome) === n || (k.nomeFantasia && ciNorm(k.nomeFantasia) === n)) || null;
 }
+/* 10/12/2026: "o correto é o que está cadastrado no orçamento" — com orçamento ou cliente
+   vinculado, o nome que aparece é o do cadastro; o do Instagram fica de complemento */
+function ciNomeCadastro(c){
+  if(!c) return '';
+  const o = ciOrc(c), id = (o && o.clienteId) || c.clienteId;
+  if(!id) return '';
+  const cli = (STATE.clientes || []).find(k=>k.id === id);
+  return cli && cli.nome ? String(cli.nome).trim() : '';
+}
+function ciNomeTela(c){ return ciNomeCadastro(c) || (c && c.escola) || ''; }
+function ciNomeInstaHtml(c){
+  const cad = ciNomeCadastro(c);
+  return cad && c.escola && ciNorm(cad) !== ciNorm(c.escola) ? `<span class="ci-nome-insta">📸 no Instagram: ${escapeHtml(c.escola)}</span>` : '';
+}
 /* "enviar tipo 3 h antes do prazo que o colégio deu" */
 function ciPrazo(c){ const o = ciOrc(c); return (o && o.prazoEnvio) || c.validoAte || ''; }
 function ciEnviarAte(c){
@@ -5725,6 +5739,7 @@ function ciCardHtml(c, hist){
     }else assin = '✍️ não assinado';
   }
   const l2 = [
+    ciNomeInstaHtml(c),
     escapeHtml(c.cidade || 'cidade?') + (c.dist != null ? ' · ' + c.dist + ' km' : ''),
     resp ? `<span class="ci-pill" style="background:${escapeAttr(corResp)};">${escapeHtml(resp)}</span>` : '',
     o ? `🧾 <b>nº ${escapeHtml(String(o.numero || ''))}</b> · <b>${escapeHtml(fmtMoney(ciValor(o)))}</b>` : '',
@@ -5793,7 +5808,7 @@ function ciCardHtml(c, hist){
   /* 09/12/2026: "no Novas ficou muito espaço vago" — prazo ao lado dos botões, ⋯ Mais na linha dos contatos */
   if(et === 'novas') return `<div class="ci-card ci-novas ci-compacto${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
     <div class="ci-cmp-esq">
-      <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}</div>
+      <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}</div>
       <div class="ci-l2">${l2}</div>
       <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
       ${extra}
@@ -5803,7 +5818,7 @@ function ciCardHtml(c, hist){
     ${ciSugestoesHtml(c) ? `<div class="ci-cmp-sug">${ciSugestoesHtml(c)}</div>` : ''}
   </div>`;
   return `<div class="ci-card ci-${et}${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
-    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}<div class="ci-dir">${dir}</div></div>
+    <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}<div class="ci-dir">${dir}</div></div>
     <div class="ci-l2">${l2}</div>
     <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
     ${extra}
@@ -5969,7 +5984,7 @@ function renderCotacoesInstagram(){
   const todas = ciVivas();
   const etapa = new Map(); todas.forEach(c=>etapa.set(c, ciEtapa(c)));
   const f = ciNorm(CI_FILTRO);
-  const vis = todas.filter(c=>{ if(!f) return true; const o = ciOrc(c); return ciNorm([c.escola, c.cidade, c.cnpj, o ? o.numero : ''].join(' ')).includes(f); });
+  const vis = todas.filter(c=>{ if(!f) return true; const o = ciOrc(c); return ciNorm([c.escola, ciNomeCadastro(c), c.cidade, c.cnpj, o ? o.numero : ''].join(' ')).includes(f); });
   const cont = {}; CI_ETAPAS.forEach(e=>{ cont[e[0]] = 0; }); vis.forEach(c=>{ cont[etapa.get(c)]++; });
   /* histórico com o colégio (só as que tiveram orçamento) */
   const hist = new Map();
@@ -6017,7 +6032,7 @@ function renderCotacoesInstagram(){
       <div class="k ${lembretes.length ? 'alerta' : ''}"><div class="l">Lembretes hoje</div><div class="v">${lembretes.length}</div></div>
       <div class="k"><div class="l">Ganho no mês</div><div class="v" style="color:var(--positive);">${escapeHtml(fmtMoney(ganhoMes))}</div></div>
     </div>
-    ${lembretes.length ? `<div class="ci-lemb">${lembretes.map(c=>`<div class="ci-lemb-item">🔔 <b>${escapeHtml(orcDataHoraCurta(c.lembrete.quando))}</b> · ${escapeHtml(c.escola || '')}: ${escapeHtml(c.lembrete.txt || '')}
+    ${lembretes.length ? `<div class="ci-lemb">${lembretes.map(c=>`<div class="ci-lemb-item">🔔 <b>${escapeHtml(orcDataHoraCurta(c.lembrete.quando))}</b> · ${escapeHtml(ciNomeTela(c))}: ${escapeHtml(c.lembrete.txt || '')}
         <button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="ir">Ver</button><button type="button" class="btn btn-sm" data-ci="${escapeAttr(c.id)}" data-acao="lembrete-ok">✓ Feito</button></div>`).join('')}</div>` : ''}
     <div class="lic-trilha" style="position:static;"><div class="lic-abas">${abas}<button type="button" class="ci-arq-bt${arqAberto ? ' on' : ''}" id="ci-btn-arquivo" title="Não vamos participar e Vencidas">🗄 ${arqAberto ? 'Esconder arquivo' : 'Arquivo'} <span class="n">${arqN}</span></button></div></div>
     ${(CI_ABA === 'enviada' || CI_ABA === 'perdeu') ? ciBarraResultadosHtml(CI_ABA) : ''}
@@ -6118,6 +6133,7 @@ function ciEstilo(){
 .ci-acoes-dir{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
 .ci-pilha{display:flex;flex-direction:column;gap:6px;align-items:stretch;}
 .ci-rasc{color:#2e7d32;font-weight:700;}
+.ci-nome-insta{color:#7a8890;font-style:italic;}
 .ci-compacto{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:center;}
 .ci-cmp-esq{min-width:0;}
 .ci-cmp-esq .ci-l4{margin-top:5px;}
@@ -6374,7 +6390,7 @@ function ciAvisoInicioHtml(){
       <div class="inicio-aviso-tit">📸 Orçamentos pra enviar <span>${l.length}</span></div>
       ${l.slice(0, 8).map(c=>{ const a = ciEnviarAte(c), o = ciOrc(c);
         return `<button type="button" class="inicio-aviso-item" data-ci-ir="${escapeAttr(c.id)}">
-          <span class="nome">${escapeHtml(c.escola || '')}</span>
+          <span class="nome">${escapeHtml(ciNomeTela(c))}</span>
           ${a ? ciFaltaHtml(a) : ''}
           <span class="oque">✉️ Enviar por e-mail${a ? ' até ' + escapeHtml(orcDataHoraCurta(ciIsoLocal(a))) : ''}${o ? ' · nº ' + escapeHtml(String(o.numero || '')) : ''}</span></button>`; }).join('')}
       ${l.length > 8 ? `<button type="button" class="inicio-aviso-mais" data-ci-ir="">ver todos (${l.length}) →</button>` : ''}
@@ -73435,7 +73451,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '10/12/2026 12:28';
+const SISTEMA_VERSAO = '10/12/2026 12:53';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
