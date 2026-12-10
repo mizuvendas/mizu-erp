@@ -5042,6 +5042,8 @@ FORMATO DA RESPOSTA (uma lista, mesmo que tenha só uma):
 Se não achar nenhuma, responda só: []`;
 
 function ciLista(){ if(!Array.isArray(STATE.cotacoesInstagram)) STATE.cotacoesInstagram = []; return STATE.cotacoesInstagram; }
+/* as que aparecem (o cartão repetido que foi juntado a outro fica guardado, mas some da tela) */
+function ciVivas(){ return ciLista().filter(c=>c && !c.juntadoEm); }
 function ciNorm(s){ return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
 function ciLinkNorm(l){
   let s = String(l || '').trim();
@@ -5262,6 +5264,7 @@ FORMATO DA RESPOSTA:
 
 function ciEtapa(c){
   if(!c) return 'novas';
+  if(c.juntadoEm) return 'juntado';
   if(c.status === 'descartada') return 'descartada';
   const o = ciOrc(c);
   if(o){
@@ -5310,6 +5313,8 @@ function ciTrazerOrcamentosEscolares(){
   let n = 0;
   (STATE.orcamentos || []).forEach(o=>{
     if(!o || !o.escolar || o.origemLicitacao || ligados.has(o.id) || ids.has('ci_orc_' + o.id)) return;
+    /* 10/12/2026: o orçamento veio de um cartão do Instagram — não cria outro cartão pra ele */
+    if(o.cotacaoInstagramId && ids.has(o.cotacaoInstagramId)) return;
     if(!/geraldo/i.test(String(o.vendedor || ''))) return;
     const s = orcSituacao(o);
     if(s === 'rascunho' || s === 'cancelada') return;
@@ -5328,6 +5333,34 @@ function ciTrazerOrcamentosEscolares(){
   });
   if(n) saveState();
   return n;
+}
+
+/* 10/12/2026: "o mesmo orçamento aparece como interesse de novo e pronto para enviar, duplicado".
+   O cartão às vezes perde a ligação com o orçamento (a nuvem grava uma versão antiga do cartão
+   por cima), e aí ciTrazerOrcamentosEscolares criava outro cartão com o nome do cadastro.
+   O orçamento guarda de qual cartão veio (cotacaoInstagramId): religa por ele e junta o repetido. */
+function ciReligar(){
+  const L = ciLista(), porId = new Map(L.map(c=>[c.id, c]));
+  let mudou = false;
+  (STATE.orcamentos || []).forEach(o=>{
+    if(!o || !o.cotacaoInstagramId) return;
+    const c = porId.get(o.cotacaoInstagramId); if(!c || c.juntadoEm) return;
+    const s = orcSituacao(o); if(s === 'rascunho' || s === 'cancelada') return;
+    if(!c.orcamentoId && c.orcamentoIdAntes !== o.id && c.status !== 'descartada'){
+      c.orcamentoId = o.id; c.feitoEm = c.feitoEm || o.criadoEm || new Date().toISOString();
+      c.etapaManual = ''; c.status = 'potencial'; delete c.rascunhoOrc; delete c.rascunhoEm;
+      mudou = true;
+    }
+    if(c.orcamentoId === o.id){
+      const d = porId.get('ci_orc_' + o.id);
+      if(d && d !== c && !d.juntadoEm){
+        ['motivo','vencedor','precoVencedor','linkResultado','ganhouEm','resultado','lembrete','email','contatoNome','contatoTel'].forEach(k=>{ if(d[k] && !c[k]) c[k] = d[k]; });
+        d.juntadoEm = new Date().toISOString(); d.juntadoA = c.id;
+        mudou = true;
+      }
+    }
+  });
+  if(mudou) saveState();
 }
 
 /* muda a situação do orçamento ligado (igual ao selinho do menu Orçamentos) */
@@ -5443,6 +5476,42 @@ function ciFazerOrcamento(id){
   renderOrcamentos();
   orcAbrirGaveta('Novo orçamento escolar', c.escola || '');
   CI_VOLTAR_AO_FECHAR = true;
+}
+/* 10/12/2026: "fazer orçamento... salvar como rascunho... fica no interesse com
+   continuar o rascunho, debaixo do tempo e em cima do não vamos participar, ícone verde".
+   O rascunho fica no cartão (sobe pela nuvem); o número é pego de novo ao continuar. */
+function orcEscGuardarRascunho(){
+  const e = ORC_ESC; if(!e || e.id || !e.cotacaoInstagramId) return;
+  const c = ciAchar(e.cotacaoInstagramId); if(!c){ showToast('A cotação não foi encontrada.', 'error'); return; }
+  const r = JSON.parse(JSON.stringify(e)); delete r.numero; delete r.id;
+  c.rascunhoOrc = r; c.rascunhoEm = new Date().toISOString();
+  if(c.status !== 'descartada') c.status = 'potencial';
+  saveState();
+  ORC_ESC = null;
+  showToast('Rascunho guardado na cotação. Para continuar: "✏️ Continuar orçamento" no Interesse.', 'success');
+  renderOrcamentos();
+  if(typeof orcFecharGaveta === 'function') orcFecharGaveta();
+  CI_VOLTAR_AO_FECHAR = false;
+  CI_ABA = ciEtapa(c);
+  setTimeout(()=>navigateTo(CI_PAGINA), 0);
+}
+function ciContinuarOrcamento(id){
+  const c = ciAchar(id); if(!c) return;
+  if(!c.rascunhoOrc){ ciConfirmarColegio(id); return; }
+  navigateTo('orcamentos');
+  ORC_ESC = Object.assign(orcEscNovo(), JSON.parse(JSON.stringify(c.rascunhoOrc)), { id: null, cotacaoInstagramId: c.id });
+  ORC_ESC.numero = proximoNumeroOrcamento();
+  STATE.config.orcamentoModelo = 'escolar';
+  saveState();
+  renderOrcamentos();
+  orcAbrirGaveta('Continuar orçamento escolar', c.escola || '');
+  CI_VOLTAR_AO_FECHAR = true;
+}
+function ciApagarRascunho(id){
+  const c = ciAchar(id); if(!c || !c.rascunhoOrc) return;
+  confirmAction('Apagar o rascunho', 'O que foi digitado no orçamento desta cotação será apagado. Continuar?', ()=>{
+    delete c.rascunhoOrc; delete c.rascunhoEm; saveState(); renderCotacoesInstagram(); showToast('Rascunho apagado.', 'success');
+  });
 }
 /* ✏️ Alterar orçamento: o mesmo orçamento escolar do menu Orçamentos */
 function ciAlterarOrcamento(id){
@@ -5590,7 +5659,7 @@ function ciLigarOrcamento(cotacaoId, orcamento){
   if(!cotacaoId || !orcamento) return;
   const c = ciAchar(cotacaoId); if(!c) return;
   c.orcamentoId = orcamento.id; c.feitoEm = c.feitoEm || new Date().toISOString();
-  c.etapaManual = '';
+  c.etapaManual = ''; delete c.rascunhoOrc; delete c.rascunhoEm;
   if(c.status !== 'descartada') c.status = 'potencial';
 }
 
@@ -5662,6 +5731,7 @@ function ciCardHtml(c, hist){
     assin,
     cnpj ? 'CNPJ ' + escapeHtml(cnpj) : '',
     hh.part ? `📚 ${hh.part} outra${hh.part === 1 ? '' : 's'} com o colégio · ${hh.ganhou} ganha${hh.ganhou === 1 ? '' : 's'}` : '',
+    c.rascunhoOrc && !o ? `<span class="ci-rasc">✏️ rascunho de ${escapeHtml(assinadoDataCurta(c.rascunhoEm))}</span>` : '',
     c.origem === 'story' ? '<span class="ci-tag story" style="margin:0;">story</span>' : c.origem === 'manual' ? '<span class="ci-tag manual" style="margin:0;">à mão</span>' : ''
   ].filter(Boolean).join('<span class="ci-sep">·</span>');
   let extra = '';
@@ -5681,7 +5751,10 @@ function ciCardHtml(c, hist){
   /* 09/12/2026: "tem interesse / não vamos participar no lado direito: interesse verde, não vamos participar vermelho" */
   /* Novas: só decidir se tem interesse ("fazer orçamento só aparece quando a gente tiver interesse"), um botão em cima do outro */
   if(et === 'novas') dirBtn = `<span class="ci-pilha">${B('potencial', '⭐ Tenho interesse', 0, 'ci-btn-ok ci-btn-grande') + B('descartada', '🚫 Não temos interesse', 0, 'ci-btn-nao ci-btn-grande')}</span>`;
-  if(et === 'interesse'){ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
+  if(et === 'interesse'){
+    if(c.rascunhoOrc){ dirBtn = `<span class="ci-pilha">${B('continuar', '✏️ Continuar orçamento', 0, 'ci-btn-ok') + B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao')}</span>`; }
+    else{ ac = B('orcamento', '🧾 Fazer orçamento', 1); dirBtn = B('descartada', '🚫 Não vamos participar', 0, 'ci-btn-nao'); }
+  }
   if(et === 'pronto') ac = B('enviei', '✅ Marcar como enviado', 1) + (o && o.assinado ? B('baixar', '⬇ Baixar PDF assinado') : B('assinar', '✍️ Assinar digital'));
   if(et === 'enviada'){ ac = B('lembrete', '🔔 Lembrete'); dirBtn = (o ? B('analise', '👁 Ver orçamento') + B('alterar', '✏️ Editar') : '') + B('ganhou', '🏆 Ganhamos', 1) + B('perdeu', 'Não ganhamos'); }
   if(et === 'perdeu' && o) dirBtn = B('analise', '📊 Análise do orçamento', 1);
@@ -5704,6 +5777,7 @@ function ciCardHtml(c, hist){
   let menu = '';
   if(et === 'pronto') menu += M('email', '✉️ Copiar e-mail pronto (texto com assunto)');
   if(et === 'interesse') menu += M('nova', '↩ Voltar pra Novas');
+  if(et === 'interesse' && c.rascunhoOrc) menu += M('rascunho-apagar', '🗑 Apagar o rascunho do orçamento');
   if(o && et !== 'enviada' && et !== 'ganhou' && et !== 'finalizada') menu += M('alterar', '✏️ Alterar orçamento');
   if(o && (et === 'enviada' || ciGanhamos(et)) && !o.assinado) menu += M('assinar', '✍️ Assinar digital');
   if(o && o.assinado){ if(et !== 'pronto') menu += M('baixar', '⬇ Baixar PDF assinado'); menu += M('assinar', '✍️ Assinar de novo'); }
@@ -5801,7 +5875,7 @@ FORMATO DA RESPOSTA (uma lista, mesmo que tenha só uma):
 ]`;
 }
 function ciTextoResultado(c){ return ciTextoResultados([c]); }
-function ciEnviadasComLink(et){ return ciLista().filter(c=>ciEtapa(c) === (et || 'enviada') && /^https:\/\//i.test(c.link || '')); }
+function ciEnviadasComLink(et){ return ciVivas().filter(c=>ciEtapa(c) === (et || 'enviada') && /^https:\/\//i.test(c.link || '')); }
 function ciPedirResultados(et){
   const l = ciEnviadasComLink(et);
   if(!l.length){ showToast('Nenhuma cotação desta etapa com link do Instagram. Coloque o link pelo botão "🔗 Colocar link".', 'error'); return; }
@@ -5874,7 +5948,7 @@ function ciAoFecharGaveta(){
 }
 function ciBarraResultadosHtml(et){
   et = et || 'enviada';
-  const env = ciLista().filter(c=>ciEtapa(c) === et);
+  const env = ciVivas().filter(c=>ciEtapa(c) === et);
   const com = env.filter(c=>/^https:\/\//i.test(c.link || '')).length, sem = env.length - com;
   if(!env.length) return '';
   return `<div class="ci-barra-res">
@@ -5886,12 +5960,13 @@ function renderCotacoesInstagram(){
   ciEstilo();
   if(typeof licInjetarEstilo === 'function') licInjetarEstilo();
   const box = document.getElementById('ci-content'); if(!box) return;
+  ciReligar();
   ciTrazerOrcamentosEscolares();
   if(CI_ABA === 'potencial') CI_ABA = 'interesse';
   if(CI_ABA === 'enviado') CI_ABA = 'enviada';
   if(CI_ABA === 'feito') CI_ABA = 'pronto';
   if(!CI_ETAPAS.some(e=>e[0] === CI_ABA)) CI_ABA = 'novas';
-  const todas = ciLista();
+  const todas = ciVivas();
   const etapa = new Map(); todas.forEach(c=>etapa.set(c, ciEtapa(c)));
   const f = ciNorm(CI_FILTRO);
   const vis = todas.filter(c=>{ if(!f) return true; const o = ciOrc(c); return ciNorm([c.escola, c.cidade, c.cnpj, o ? o.numero : ''].join(' ')).includes(f); });
@@ -5978,6 +6053,8 @@ function renderCotacoesInstagram(){
     if(a === 'potencial' || a === 'descartada' || a === 'nova') ciMudar(id, a);
     else if(a === 'reconsiderar') ciReconsiderar(id);
     else if(a === 'orcamento') ciConfirmarColegio(id);
+    else if(a === 'continuar') ciContinuarOrcamento(id);
+    else if(a === 'rascunho-apagar') ciApagarRascunho(id);
     else if(a === 'alterar') ciAlterarOrcamento(id);
     else if(a === 'pronto'){ c.pronto = true; c.decididoEm = new Date().toISOString(); saveState(); renderCotacoesInstagram(); const ate = ciEnviarAte(c);
       showToast('Foi pra "Pronto pra enviar"' + (ate ? ' — enviar até ' + orcDataHoraCurta(ciIsoLocal(ate)) : '') + '.', 'success'); }
@@ -6040,6 +6117,7 @@ function ciEstilo(){
 .ci-acoes{margin-top:6px;}
 .ci-acoes-dir{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
 .ci-pilha{display:flex;flex-direction:column;gap:6px;align-items:stretch;}
+.ci-rasc{color:#2e7d32;font-weight:700;}
 .ci-compacto{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:center;}
 .ci-cmp-esq{min-width:0;}
 .ci-cmp-esq .ci-l4{margin-top:5px;}
@@ -6288,7 +6366,7 @@ function ciAnalise(id){
    (enviar no e-mail); clicar e ir pra Cotações Instagram; marcou enviado, sai" */
 function ciAvisoInicioHtml(){
   let l = [];
-  try{ l = ciLista().filter(c=>ciEtapa(c) === 'pronto'); }catch(e){ return ''; }
+  try{ l = ciVivas().filter(c=>ciEtapa(c) === 'pronto'); }catch(e){ return ''; }
   if(!l.length) return '';
   const t = c=>{ const a = ciEnviarAte(c); return a ? a.getTime() : Infinity; };
   l.sort((a,b)=>t(a) - t(b));
@@ -6428,7 +6506,7 @@ function ciColegiosDados(){
   const acha = k=>{ while(pai.get(k) !== k){ pai.set(k, pai.get(pai.get(k))); k = pai.get(k); } return k; };
   const junta = (a, b)=>{ [a, b].forEach(k=>{ if(!pai.has(k)) pai.set(k, k); }); const x = acha(a), y = acha(b); if(x !== y) pai.set(y, x); };
   const chavesDe = new Map();
-  ciLista().forEach(c=>{
+  ciVivas().forEach(c=>{
     const cli = ciCliente(c), d = ciSoDig(c.cnpj || (cli && cli.documento));
     /* o mesmo nome em cidades diferentes é outro colégio */
     const cid = s=>{ const w = ciNorm(s).split(' ')[0] || ''; return w ? '|' + w : ''; };
@@ -6440,7 +6518,7 @@ function ciColegiosDados(){
     chavesDe.set(c.id, ks[0]);
   });
   const grupos = new Map();
-  ciLista().forEach(c=>{
+  ciVivas().forEach(c=>{
     const chave = acha(chavesDe.get(c.id)), cli = ciCliente(c);
     if(!grupos.has(chave)) grupos.set(chave, { chave, cli: null, cots: [] });
     const g = grupos.get(chave); g.cots.push(c); if(cli && !g.cli) g.cli = cli;
@@ -18653,6 +18731,7 @@ function orcEscHtml(){
       </table>
       <div class="form-actions" style="margin-top:14px;">
         ${e.id ? '<button type="button" class="btn" onclick="orcEscDescartar()">Cancelar edição</button>' : '<button type="button" class="btn" onclick="orcEscDescartar()">Limpar</button>'}
+        ${!e.id && e.cotacaoInstagramId ? '<button type="button" class="btn" id="esc-rascunho" onclick="orcEscGuardarRascunho()" title="Guarda o que já foi digitado na cotação; continue depois pelo Interesse">💾 Guardar rascunho</button>' : ''}
         <button type="button" class="btn btn-primary" id="esc-salvar" onclick="orcEscSalvar()">${e.id ? 'Salvar alterações' : 'Salvar orçamento'}</button>
       </div>
     </div>`;
@@ -73356,7 +73435,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '10/12/2026 11:16';
+const SISTEMA_VERSAO = '10/12/2026 12:28';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
