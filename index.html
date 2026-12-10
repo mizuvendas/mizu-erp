@@ -5683,6 +5683,18 @@ function ciCardHtml(c, hist){
 
   /* "quando sair o resultado, quero que apareça diferente — uma tira mais grossa, verde" */
   const comRes = !!(c.resultado && c.resultado.saiu);
+  /* 09/12/2026: "no Novas ficou muito espaço vago" — prazo ao lado dos botões, ⋯ Mais na linha dos contatos */
+  if(et === 'novas') return `<div class="ci-card ci-novas ci-compacto${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
+    <div class="ci-cmp-esq">
+      <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}</div>
+      <div class="ci-l2">${l2}</div>
+      <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
+      ${extra}
+      <div class="ci-contatos ci-l4">${cont}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details></div>
+    </div>
+    <div class="ci-cmp-dir"><div class="ci-dir">${dir}</div>${dirBtn}</div>
+    ${ciSugestoesHtml(c) ? `<div class="ci-cmp-sug">${ciSugestoesHtml(c)}</div>` : ''}
+  </div>`;
   return `<div class="ci-card ci-${et}${comRes ? ' ci-com-resultado' : ''}" data-ci="${escapeAttr(c.id)}">
     <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(c.escola || '')}">${escapeHtml(c.escola || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}<div class="ci-dir">${dir}</div></div>
     <div class="ci-l2">${l2}</div>
@@ -5995,6 +6007,13 @@ function ciEstilo(){
 .ci-acoes{margin-top:6px;}
 .ci-acoes-dir{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;}
 .ci-pilha{display:flex;flex-direction:column;gap:6px;align-items:stretch;}
+.ci-compacto{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;align-items:center;}
+.ci-cmp-esq{min-width:0;}
+.ci-cmp-esq .ci-l4{margin-top:5px;}
+.ci-cmp-dir{display:flex;gap:12px;align-items:center;}
+.ci-cmp-sug{grid-column:1/-1;}
+.ci-compacto .btn.ci-btn-grande{padding:6px 14px;font-size:13.5px;min-width:190px;}
+@media (max-width:700px){.ci-compacto{grid-template-columns:1fr;}.ci-cmp-dir{justify-content:space-between;}}
 .ci-card .btn.ci-btn-grande{font-size:14px;padding:8px 16px;font-weight:700;min-width:200px;justify-content:center;}
 .ci-card:has(.ci-pilha) .ci-acoes{align-items:flex-end;}
 .ci-card .btn[data-acao="perdeu"]{background:#C4483D;border-color:#C4483D;color:#fff;}
@@ -6053,7 +6072,7 @@ body:has(#page-orcamentos.active) .orc-filtros-ci{display:flex;}
 .ci-mais{position:relative;}
 .ci-mais summary{list-style:none;cursor:pointer;}
 .ci-mais summary::-webkit-details-marker{display:none;}
-.ci-menu{position:absolute;right:0;top:110%;z-index:30;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:6px;min-width:240px;max-width:min(320px,86vw);display:flex;flex-direction:column;gap:2px;}
+.ci-menu{position:absolute;left:0;right:auto;top:110%;z-index:30;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14);padding:6px;min-width:240px;max-width:min(320px,86vw);display:flex;flex-direction:column;gap:2px;}
 .ci-menu button,.ci-menu a{all:unset;cursor:pointer;padding:6px 9px;border-radius:6px;font-size:13px;overflow-wrap:anywhere;}
 .ci-menu button:hover,.ci-menu a:hover{background:#f1f5f7;}
 .ci-menu select{margin:4px 2px 2px;padding:5px;border:1px solid var(--border);border-radius:6px;font:inherit;font-size:12.5px;}
@@ -46745,7 +46764,8 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
     ['ia', '🤖 Pergunta para a IA'],
     ['analise', '📋 Análise'],
     ['habilitacao', `📑 Habilitação (${docs})`],
-    ['exigencias', '📐 Exigências']
+    ['exigencias', '📐 Exigências'],
+    ['precos', `💰 Preços sugeridos IA${licPgQtosItens(l) ? ` (${licPgQtosItens(l)})` : ''}`]
   ];
   const painel = (id, corpo, extraId)=>`<div class="lic-aba-painel" data-aba="${id}"${extraId?` id="${extraId}"`:''} style="${aba===id?'':'display:none;'}">${corpo}</div>`;
   const avisoNaoLeu = licAvisoNaoLeu(l);
@@ -46789,7 +46809,7 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
           <div class="lin">
             <span class="num">${String(s.num).padStart(2,'0')}</span>
             <div class="desc">${escapeHtml(String(it.descricao||it.descricaoProposta||'').slice(0,110))}${String(it.descricao||'').length>110?'…':''}
-              <small>${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}${qtdTxt(it)}${s.ms.length?` · ${s.ms.length} produto${s.ms.length===1?'':'s'} pesquisado${s.ms.length===1?'':'s'}`:''}</small></div>
+              <small>${licNumDireto(it.qtd)||1} ${escapeHtml(it.unidade||'UND')}${qtdTxt(it)}${s.ms.length?` · ${s.ms.length} produto${s.ms.length===1?'':'s'} pesquisado${s.ms.length===1?'':'s'}`:''}${licPgSelo(l, s.num)}</small></div>
             <span class="pilula ${s.cl}">${escapeHtml(s.txt)}</span>
             <div class="bts">
               ${s.ms.length?`<button class="btn btn-sm ${it.marca?'':'btn-primary'}" data-sug-item="${s.num}" onclick="licAbrirSugestoes('${l.id}',${s.num})">🔍 Ver sugestões (${s.ms.length})</button>`:''}
@@ -46810,7 +46830,180 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
     ${painel('analise', analise)}
     ${painel('habilitacao', `<div class="card" style="padding:14px 16px;">${licResumoHabilitacao(l)}</div>`)}
     ${painel('exigencias', `<div class="card" style="padding:14px 16px;">${licExigenciasHtml(l)}</div>`)}
+    ${painel('precos', `<div class="card" style="padding:14px 16px;">${licPgHtml(l, linhas.filter(x=>!x.fora).map(x=>({ n: x.s.num, descricao: x.it.descricao || x.it.descricaoProposta || '', qtd: licNumDireto(x.it.qtd) || 1, unidade: x.it.unidade || 'UND', teto: licNumDireto(x.it.teto) })))}</div>`)}
   `;
+}
+
+/* =========================================================
+   💰 PREÇOS SUGERIDOS IA (09/12/2026)
+   "copiar cada item em JSON pra mandar pro Gemini procurar as dispensas
+   que tiveram aquele item e o valor que foi ganho — só Goiás, só 1 ano,
+   sempre fechando 12 em 12 meses; e colar o JSON de volta pra ter a base"
+   Guardado em l.precosGanhos[nItem] = { em, de, ate, resultados:[...] }
+   ========================================================= */
+function licPgJanela(){
+  const ate = new Date(), de = new Date(ate); de.setFullYear(de.getFullYear() - 1);
+  const f = d=>String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth() + 1).padStart(2,'0') + '/' + d.getFullYear();
+  return { de, ate, deTxt: f(de), ateTxt: f(ate) };
+}
+function licPgValor(v){
+  if(typeof v === 'number') return v;
+  const s = String(v == null ? '' : v).replace(/R\$\s*/i, '').trim();
+  return /,\d{1,2}$/.test(s) || /\.\d{3}(\.|,|$)/.test(s) ? licNum(s) : (parseFloat(s) || 0);
+}
+function licPgData(v){
+  const s = String(v || '').trim(); let m;
+  if((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return new Date(+m[1], +m[2] - 1, +m[3]);
+  if((m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) return new Date(+m[3], +m[2] - 1, +m[1]);
+  return null;
+}
+function licPgPedido(l, lista){
+  const j = licPgJanela();
+  const itens = lista.map(x=>({ item: x.n, descricao: x.descricao, quantidade: x.qtd, unidade: x.unidade }));
+  return [
+    'Pesquise PREÇOS GANHOS (homologados / adjudicados / vencedores) em compras públicas do ESTADO DE GOIÁS, somente dos últimos 12 meses: de ' + j.deTxt + ' a ' + j.ateTxt + '.',
+    'Vale: dispensas, cotações eletrônicas, pregões e licitações de prefeituras de Goiás, Governo de Goiás, Conselhos Escolares e escolas, institutos e demais órgãos com sede em Goiás.',
+    'Procure no PNCP (pncp.gov.br), Compras.gov.br, ComprasNet.GO, portais de transparência das prefeituras, Diários Oficiais e páginas/Instagram de resultado dos órgãos.',
+    'Fora de Goiás ou fora desse período: NÃO traga.',
+    '',
+    'Itens que eu quero pesquisar:',
+    JSON.stringify(itens, null, 2),
+    '',
+    'Para cada item, traga até 10 resultados de itens equivalentes (mesma especificação ou muito parecida). Não invente nada: só traga resultado com fonte e link. Se não achar, devolva a lista vazia.',
+    'Responda SÓ com um bloco JSON, sem texto em volta, neste formato:',
+    '{"itens":[{"item":' + (itens[0] ? itens[0].item : 1) + ',"resultados":[{"orgao":"","cidade":"","uf":"GO","modalidade":"dispensa / pregão / cotação","numero":"","data":"AAAA-MM-DD","descricao":"descrição do item ganho","marca":"","quantidade":0,"unidade":"","valor_unitario":0,"vencedor":"","link":""}]}]}'
+  ].join('\n');
+}
+function licPgLista(l){
+  return (l.itens || []).filter(x=>!(l.itensNaoParticipa || []).map(Number).includes(Number(x.numero)))
+    .map(x=>({ n: Number(x.numero), descricao: x.descricao || x.descricaoProposta || '', qtd: licNumDireto(x.qtd) || 1, unidade: x.unidade || 'UND', teto: licNumDireto(x.teto) }))
+    .sort((a, b)=>a.n - b.n);
+}
+function licPgCopiar(id, n){
+  const l = licAchar(id); if(!l) return;
+  const lista = licPgLista(l).filter(x=>n == null || x.n === Number(n));
+  if(!lista.length){ showToast('Não achei esse item.', 'error'); return; }
+  licCopiar(licPgPedido(l, lista), n == null ? `Pedido dos ${lista.length} itens copiado. Cole no Gemini.` : `Pedido do item ${String(n).padStart(2, '0')} copiado. Cole no Gemini.`);
+}
+function licPgResumo(g){
+  const ok = (g && g.resultados || []).filter(r=>!r.fora && r.valor > 0).map(r=>r.valor);
+  if(!ok.length) return null;
+  return { n: ok.length, min: Math.min(...ok), max: Math.max(...ok), media: ok.reduce((s, v)=>s + v, 0) / ok.length };
+}
+function licPgQtosItens(l){ return Object.keys(l.precosGanhos || {}).filter(k=>licPgResumo(l.precosGanhos[k])).length; }
+function licPgSelo(l, n){
+  const r = licPgResumo((l.precosGanhos || {})[n]);
+  return r ? ` · <span class="lic-pg-selo" title="Preço ganho em Goiás (12 meses), ${r.n} resultado${r.n === 1 ? '' : 's'}">💰 ganho médio ${escapeHtml(fmtMoney(r.media))}</span>` : '';
+}
+function licPgColar(id, n){
+  const l = licAchar(id); if(!l) return;
+  const velho = document.getElementById('lic-pg-modal'); if(velho) velho.remove();
+  const m = document.createElement('div');
+  m.id = 'lic-pg-modal'; m.className = 'modal-overlay open';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(640px,95vw);">
+    <h3 style="margin-top:0;">📥 Colar a resposta do Gemini${n != null ? ' — item ' + String(n).padStart(2, '0') : ''}</h3>
+    <p class="help-text" style="margin-top:0;">Cole aqui o bloco JSON que a IA devolveu. Resultados de fora de Goiás ou de mais de 12 meses ficam separados e não entram na média.</p>
+    <textarea id="lic-pg-txt" rows="10" style="width:100%;font-family:monospace;font-size:12px;" placeholder='{"itens":[{"item":1,"resultados":[...]}]}'></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+      <button type="button" class="btn" data-pg="sair">Cancelar</button>
+      <button type="button" class="btn btn-primary" data-pg="ok">Guardar</button>
+    </div></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#lic-pg-txt').focus();
+  m.addEventListener('click', ev=>{
+    const b = ev.target.closest('[data-pg]'); if(!b && ev.target !== m) return;
+    if(!b || b.dataset.pg === 'sair'){ m.remove(); return; }
+    const r = licPgGuardar(id, m.querySelector('#lic-pg-txt').value, n);
+    if(r.erro){ showToast(r.erro, 'error'); return; }
+    m.remove();
+    showToast(`Guardado: ${r.itens} item${r.itens === 1 ? '' : 's'}, ${r.ok} resultado${r.ok === 1 ? '' : 's'} de Goiás nos 12 meses${r.fora ? ` (${r.fora} separado${r.fora === 1 ? '' : 's'})` : ''}.`, 'success');
+  });
+}
+function licPgGuardar(id, bruto, n){
+  const l = licAchar(id); if(!l) return { erro: 'Não achei a dispensa.' };
+  const x = licExtrairJson(bruto); if(x.erro) return { erro: x.erro.replace('do ChatGPT', 'da IA').replace('ao ChatGPT', 'à IA') };
+  const d = x.dado;
+  let blocos = Array.isArray(d.itens) ? d.itens : Array.isArray(d) ? d : d.resultados ? [{ item: n, resultados: d.resultados }] : [];
+  if(n != null){
+    const deste = blocos.filter(b=>Number(b.item) === Number(n));
+    blocos = deste.length ? deste : blocos.length === 1 ? [{ ...blocos[0], item: n }] : [];
+  }
+  if(!blocos.length) return { erro: n != null ? 'A resposta não tem o item ' + n + '.' : 'A resposta não tem nenhum item.' };
+  const j = licPgJanela(), validos = new Set(licPgLista(l).map(i=>i.n));
+  l.precosGanhos = l.precosGanhos || {};
+  let itens = 0, ok = 0, fora = 0;
+  blocos.forEach(b=>{
+    const num = Number(b.item); if(!validos.has(num)) return;
+    const res = (Array.isArray(b.resultados) ? b.resultados : []).map(r=>{
+      const dt = licPgData(r.data), uf = String(r.uf || '').trim().toUpperCase();
+      const motivo = uf && uf !== 'GO' ? 'fora de Goiás' : dt && dt < j.de ? 'mais de 12 meses' : dt && dt > new Date(j.ate.getTime() + 864e5) ? 'data no futuro' : '';
+      const v = licPgValor(r.valor_unitario != null ? r.valor_unitario : r.valor);
+      return { orgao: String(r.orgao || ''), cidade: String(r.cidade || ''), uf: uf || 'GO', modalidade: String(r.modalidade || ''), numero: String(r.numero || ''),
+        data: String(r.data || ''), descricao: String(r.descricao || ''), marca: String(r.marca || ''), quantidade: r.quantidade || '', unidade: String(r.unidade || ''),
+        valor: v, vencedor: String(r.vencedor || ''), link: /^https?:\/\//i.test(String(r.link || '')) ? String(r.link) : '', fora: motivo };
+    });
+    l.precosGanhos[num] = { em: new Date().toISOString(), de: j.deTxt, ate: j.ateTxt, resultados: res };
+    itens++; res.forEach(r=>{ if(r.fora) fora++; else if(r.valor > 0) ok++; });
+  });
+  if(!itens) return { erro: 'Os números de item da resposta não batem com os itens desta dispensa.' };
+  licRegistrar(l, `💰 Preços ganhos (IA) guardados: ${itens} item(ns), ${ok} resultado(s).`);
+  saveState(); licAbaProc[id] = 'precos'; renderPortalLicitacoes();
+  return { itens, ok, fora };
+}
+function licPgApagar(id, n){
+  const l = licAchar(id); if(!l || !l.precosGanhos) return;
+  confirmAction('Apagar a pesquisa do item ' + n, 'Apagar os preços ganhos guardados deste item?', ()=>{
+    const a = licAchar(id); delete a.precosGanhos[n]; saveState(); licAbaProc[id] = 'precos'; renderPortalLicitacoes(); }, 'Apagar');
+}
+function licPgHtml(l, lista){
+  const j = licPgJanela(), pg = l.precosGanhos || {};
+  if(!lista.length) return '<p class="help-text">Esta dispensa ainda não tem itens. Leia o edital na aba "Pergunta para a IA" primeiro.</p>';
+  return `<div class="lic-pg-topo">
+      <div><h3 style="margin:0 0 4px;">💰 Preços ganhos em Goiás</h3>
+      <p class="help-text" style="margin:0;">Copie o pedido de <b>um item</b> (ou de todos), cole no Gemini, e cole a resposta de volta. Pesquisa só <b>Goiás</b>, de <b>${j.deTxt}</b> a <b>${j.ateTxt}</b> (sempre os últimos 12 meses).</p></div>
+      <div class="lic-pg-bts"><button type="button" class="btn btn-sm" onclick="licPgCopiar('${l.id}')">📋 Copiar pedido de todos os itens</button>
+      <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}')">📥 Colar resposta de todos</button></div>
+    </div>
+    <div class="lic-pg-lista">${lista.map(x=>{
+      const g = pg[x.n], r = licPgResumo(g), res = g ? g.resultados : [];
+      const foraN = res.filter(z=>z.fora).length;
+      return `<div class="lic-pg-it" data-pg-item="${x.n}">
+        <div class="lic-pg-cab"><span class="num">${String(x.n).padStart(2, '0')}</span>
+          <div class="desc">${escapeHtml(x.descricao.slice(0, 160))}${x.descricao.length > 160 ? '…' : ''}
+            <small>${x.qtd} ${escapeHtml(x.unidade)}${x.teto > 0 ? ' · teto ' + escapeHtml(fmtMoney(x.teto)) + (x.qtd > 1 ? ' (' + escapeHtml(fmtMoney(x.teto / x.qtd)) + ' cada)' : '') : ''}</small></div>
+          <div class="bts"><button type="button" class="btn btn-sm btn-primary" onclick="licPgCopiar('${l.id}',${x.n})">📋 Copiar pedido</button>
+            <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}',${x.n})">📥 Colar resposta</button></div></div>
+        ${!g ? '<div class="lic-pg-res vazio">Ainda sem pesquisa.</div>' : `<div class="lic-pg-res">
+          ${r ? `<b>Ganho em Goiás (12 meses): ${r.n} resultado${r.n === 1 ? '' : 's'}</b> — menor <b>${escapeHtml(fmtMoney(r.min))}</b> · média <b class="lic-pg-media">${escapeHtml(fmtMoney(r.media))}</b> · maior <b>${escapeHtml(fmtMoney(r.max))}</b>${x.teto > 0 ? ` <small>(nosso teto por unidade: ${escapeHtml(fmtMoney(x.teto / x.qtd))})</small>` : ''}` : '<b>A IA não achou resultado de Goiás nos 12 meses.</b>'}
+          <small> · pesquisado em ${escapeHtml(assinadoDataCurta ? assinadoDataCurta(g.em) : '')}${foraN ? ` · ${foraN} separado${foraN === 1 ? '' : 's'} (fora de Goiás / do prazo)` : ''}</small>
+          ${res.length ? `<details class="lic-pg-det"><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr><th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
+            ${res.map(z=>`<tr class="${z.fora ? 'fora' : ''}"><td>${escapeHtml(z.orgao)}${z.modalidade || z.numero ? `<small>${escapeHtml([z.modalidade, z.numero].filter(Boolean).join(' '))}</small>` : ''}</td><td>${escapeHtml(z.cidade)}${z.uf && z.uf !== 'GO' ? ' / ' + escapeHtml(z.uf) : ''}</td><td style="white-space:nowrap;">${escapeHtml(licPgData(z.data) ? licPgData(z.data).toLocaleDateString('pt-BR') : z.data)}</td>
+              <td>${escapeHtml(z.descricao)}${z.fora ? `<small class="lic-pg-fora">não conta: ${escapeHtml(z.fora)}</small>` : ''}</td><td>${escapeHtml(z.marca)}</td><td style="text-align:right;white-space:nowrap;">${z.valor > 0 ? escapeHtml(fmtMoney(z.valor)) : '—'}</td><td>${escapeHtml(z.vencedor)}</td>
+              <td>${z.link ? `<a href="${escapeAttr(z.link)}" target="_blank" rel="noopener">🔗</a>` : ''}</td></tr>`).join('')}
+          </tbody></table><button type="button" class="btn btn-sm" style="margin-top:6px;" onclick="licPgApagar('${l.id}',${x.n})">🗑 Apagar esta pesquisa</button></details>` : ''}
+        </div>`}
+      </div>`; }).join('')}</div>
+    <style>
+      .lic-pg-topo{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px;}
+      .lic-pg-bts{display:flex;gap:6px;flex-wrap:wrap;}
+      .lic-pg-it{border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:8px;}
+      .lic-pg-cab{display:flex;gap:10px;align-items:flex-start;}
+      .lic-pg-cab .num{font-weight:800;color:var(--ink-faint);min-width:22px;}
+      .lic-pg-cab .desc{flex:1;min-width:0;font-size:13.5px;}
+      .lic-pg-cab .desc small{display:block;color:var(--ink-faint);}
+      .lic-pg-cab .bts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;}
+      .lic-pg-res{margin:6px 0 0 32px;font-size:13px;}
+      .lic-pg-res.vazio{color:var(--ink-faint);}
+      .lic-pg-media{color:#2E7D5B;font-size:15px;}
+      .lic-pg-det summary{list-style:none;cursor:pointer;color:var(--primary,#0081a8);font-weight:600;margin-top:4px;}
+      .lic-pg-tab{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;}
+      .lic-pg-tab th,.lic-pg-tab td{border-bottom:1px solid var(--border);padding:4px 6px;text-align:left;vertical-align:top;}
+      .lic-pg-tab td small{display:block;color:var(--ink-faint);}
+      .lic-pg-tab tr.fora td{color:var(--ink-faint);text-decoration:line-through;}
+      .lic-pg-tab tr.fora td small.lic-pg-fora{text-decoration:none;color:#C4483D;}
+      .lic-pg-selo{color:#2E7D5B;font-weight:700;}
+      @media (max-width:700px){.lic-pg-cab{flex-wrap:wrap;}.lic-pg-res{margin-left:0;}.lic-pg-tab{display:block;overflow-x:auto;}}
+    </style>`;
 }
 
 /* aba aberta em cada dispensa (só na memória); quando chega resposta nova
@@ -46818,7 +47011,7 @@ function licTelaProcessoLimpa(l, arqs, arquivosHtml){
 let licAbaProc = {};
 function licAbaProcessoAtual(l){
   const a = licAbaProc[l.id];
-  return ['arquivos','ia','analise','habilitacao','exigencias'].includes(a) ? a : 'analise';
+  return ['arquivos','ia','analise','habilitacao','exigencias','precos'].includes(a) ? a : 'analise';
 }
 function licIrAbaProcesso(id, aba){
   licAbaProc[id] = aba;
@@ -73128,7 +73321,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '09/12/2026 22:01';
+const SISTEMA_VERSAO = '09/12/2026 22:19';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
