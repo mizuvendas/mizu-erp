@@ -4696,8 +4696,14 @@ function ccColQtd(l, k){ const r = ccReg(l); return r ? (Number(r[k]) || 0) : 0;
 /* "e quando eu coletar apenas 1 de 4 und": cada coleta guarda quantas (r.coletas = [{q, em, por}]) */
 function ccColTotal(l){ return CC_LOCS.reduce((s,k)=>s + ccColQtd(l, k), 0); }
 function ccColFeitas(l){ const r = ccReg(l); return r && Array.isArray(r.coletas) ? r.coletas.reduce((s,c)=>s + (Number(c.q) || 0), 0) : 0; }
-function ccColFeito(l){ const c = ccColFeitas(l); return c > 0 && c >= ccColTotal(l); }
-function ccColParcial(l){ const c = ccColFeitas(l); return c > 0 && c < ccColTotal(l); }
+/* 11/12/2026: "agora vou contar o que estava no depósito, na loja e em casa, tudo junto" —
+   r.real = quanto ela contou de verdade (r.realEm, r.realPor). Bateu com o total = verde escuro
+   e o item fica finalizado em todo lugar; não bateu = vermelho. */
+function ccColReal(l){ const r = ccReg(l); return r && r.real != null && r.real !== '' ? Number(r.real) : null; }
+function ccColConfOk(l){ const v = ccColReal(l); return v != null && v === ccColTotal(l); }
+function ccColConfDif(l){ const v = ccColReal(l); return v != null && v !== ccColTotal(l); }
+function ccColFeito(l){ if(ccColConfOk(l)) return true; const c = ccColFeitas(l); return c > 0 && c >= ccColTotal(l); }
+function ccColParcial(l){ if(ccColConfOk(l)) return false; const c = ccColFeitas(l); return c > 0 && c < ccColTotal(l); }
 /* passa nos filtros; "pular" ignora um deles (pra contar quantos cada botão mostraria) */
 function ccColPassa(it, termos, pular){
   if(!ccCasa(it, termos)) return false;
@@ -4707,6 +4713,9 @@ function ccColPassa(it, termos, pular){
     if(CCC_ST === 'falta' && ccColFeito(it.l)) return false;
     if(CCC_ST === 'feitos' && !ccColFeito(it.l)) return false;
     if(CCC_ST === 'parcial' && !ccColParcial(it.l)) return false;
+    if(CCC_ST === 'conf_ok' && !ccColConfOk(it.l)) return false;
+    if(CCC_ST === 'conf_dif' && !ccColConfDif(it.l)) return false;
+    if(CCC_ST === 'conf_falta' && ccColReal(it.l) != null) return false;
   }
   return true;
 }
@@ -4714,9 +4723,10 @@ function ccColMontarTela(box){
   box.innerHTML = `<div class="cc-top">${ccModoHtml()}
       <div class="cc-l1"><b>Coleta</b><span class="cc-prog" id="ccc-prog"></span>
         <button type="button" class="btn btn-sm cc-sinc" id="cc-sinc" hidden>Sincronizar</button></div>
+      <div class="ccc-prog-conf" id="ccc-prog-conf"></div>
       <div class="cc-busca"><input id="cc-busca" type="search" placeholder="Procurar: rodo silicone, dax G, 7898…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button type="button" class="btn btn-sm" id="cc-limpa">Limpar</button></div>
       <div class="cc-chips" id="ccc-locs">${[['','Todos os lugares'],['dep','Depósito'],['loja','Loja'],['casa','Casa']].map(([k,r])=>`<button type="button" class="cc-chip" data-loc="${k}" aria-pressed="${k===CCC_LOC}">${r} <b id="ccc-n-loc-${k || 'todos'}">0</b></button>`).join('')}</div>
-      <div class="cc-chips" id="ccc-sts">${[['falta','Falta coletar'],['parcial','Parcial'],['feitos','Coletados'],['todos','Todos']].map(([k,r])=>`<button type="button" class="cc-chip" data-st="${k}" aria-pressed="${k===CCC_ST}">${r} <b id="ccc-n-st-${k}">0</b></button>`).join('')}<button type="button" class="cc-chip ccc-chip-conf" id="ccc-conf" aria-pressed="${CCC_CONF}">📝 Conferir qtd <b id="ccc-n-conf">0</b></button></div>
+      <div class="cc-chips" id="ccc-sts">${[['falta','Falta coletar'],['parcial','Parcial'],['feitos','Coletados'],['todos','Todos'],['conf_falta','🔢 Falta conferir'],['conf_ok','✔ Bateu'],['conf_dif','✖ Não bateu']].map(([k,r])=>`<button type="button" class="cc-chip" data-st="${k}" aria-pressed="${k===CCC_ST}">${r} <b id="ccc-n-st-${k}">0</b></button>`).join('')}<button type="button" class="cc-chip ccc-chip-conf" id="ccc-conf" aria-pressed="${CCC_CONF}">📝 Conferir qtd <b id="ccc-n-conf">0</b></button></div>
       <div class="cc-aviso" id="cc-aviso" aria-live="polite"></div>
     </div>
     <div id="cc-lista" class="ccc-lista"></div>`;
@@ -4747,6 +4757,7 @@ function ccColMontarTela(box){
     const l = Number(card.dataset.l);
     if(b.dataset.acao === 'coletar') ccColAbrir(l);
     if(b.dataset.acao === 'obs') ccColObs(l);
+    if(b.dataset.acao === 'real') ccColRealAbrir(l);
   });
 }
 function ccColCardHtml(it){
@@ -4754,13 +4765,18 @@ function ccColCardHtml(it){
   const feito = ccColFeito(it.l), parc = ccColParcial(it.l), cf = ccColFeitas(it.l), tot = ccColTotal(it.l);
   const q = k=>{ const n = Number(r[k]) || 0; return `<span class="ccc-q${n ? '' : ' ccc-zero'}${CCC_LOC === k ? ' ccc-q-sel' : ''}">${CC_NOME_LOC[k] === 'Depósito' ? 'Dep' : CC_NOME_LOC[k]} <b>${n}</b></span>`; };
   const quem = Array.isArray(r.coletas) && r.coletas.length ? `<div class="ccc-quem">${r.coletas.map(c=>`${escapeHtml(String(c.q))} em ${escapeHtml(assinadoDataCurta(c.em))}${c.por ? ' · ' + escapeHtml(c.por) : ''}`).join('; ')}</div>` : '';
-  return `<div class="ccc-card${feito ? ' ccc-ok' : parc ? ' ccc-parc' : ''}" data-l="${it.l}">
+  const real = ccColReal(it.l), bateu = real != null && real === tot, dif = real != null && !bateu;
+  const cls = bateu ? ' ccc-real-ok' : dif ? ' ccc-real-dif' : feito ? ' ccc-ok' : parc ? ' ccc-parc' : '';
+  const txtReal = real == null ? '🔢 Contei…' : bateu ? '✔ Contei ' + real : '✖ Contei ' + real + ' (' + (real < tot ? 'faltam ' + (tot - real) : 'sobram ' + (real - tot)) + ')';
+  const quemReal = real != null && r.realEm ? `<div class="ccc-quem ccc-quem-real">Conferido ${escapeHtml(String(real))} em ${escapeHtml(assinadoDataCurta(r.realEm))}${r.realPor ? ' · ' + escapeHtml(r.realPor) : ''}</div>` : '';
+  return `<div class="ccc-card${cls}" data-l="${it.l}">
     <div class="ccc-l1"><span class="cc-nm">${escapeHtml(it.n)}${it.v ? '<span class="cc-tag">VENCIDO</span>' : ''}</span>
       <button type="button" class="ccc-obs-btn${ob ? ' ccc-tem' : ''}" data-acao="obs" title="${ob ? escapeAttr(ob) : 'Escrever observação'}" aria-label="Observação">📝</button></div>
     ${ob ? `<div class="ccc-obs-txt">${escapeHtml(ob)}</div>` : ''}
-    <div class="ccc-l2">${CC_LOCS.map(q).join('')}
-      <button type="button" class="ccc-col" data-acao="coletar">${feito ? '✔ Coletado' + (tot ? ' ' + cf : '') : parc ? 'Coletado ' + cf + ' de ' + tot : 'Coletar'}</button></div>
-    ${quem}
+    <div class="ccc-l2"><span class="ccc-q ccc-tot">Total <b>${tot}</b></span>${CC_LOCS.map(q).join('')}
+      <span class="ccc-bts"><button type="button" class="ccc-col" data-acao="coletar">${feito && !bateu ? '✔ Coletado' + (tot ? ' ' + cf : '') : bateu ? (cf ? 'Coletado ' + cf : 'Coletar') : parc ? 'Coletado ' + cf + ' de ' + tot : 'Coletar'}</button>
+      <button type="button" class="ccc-real" data-acao="real" title="Quantos você contou de verdade (depósito + loja + casa, tudo junto)">${txtReal}</button></span></div>
+    ${quem}${quemReal}
   </div>`;
 }
 function ccColDesenhar(){
@@ -4787,9 +4803,15 @@ function ccColContar(termos){
   set('ccc-n-st-feitos', semSt.filter(it=>ccColFeito(it.l)).length);
   set('ccc-n-st-falta', semSt.filter(it=>!ccColFeito(it.l)).length);
   set('ccc-n-st-parcial', semSt.filter(it=>ccColParcial(it.l)).length);
+  set('ccc-n-st-conf_ok', semSt.filter(it=>ccColConfOk(it.l)).length);
+  set('ccc-n-st-conf_dif', semSt.filter(it=>ccColConfDif(it.l)).length);
+  set('ccc-n-st-conf_falta', semSt.filter(it=>ccColReal(it.l) == null).length);
   set('ccc-n-conf', CC_ITENS.filter(it=>ccColPassa(it, termos, 'conf') && ccColConferir(ccReg(it.l))).length);
   const tot = CC_ITENS.length, feitos = CC_ITENS.filter(it=>ccColFeito(it.l)).length;
+  const ok = CC_ITENS.filter(it=>ccColConfOk(it.l)).length, dif = CC_ITENS.filter(it=>ccColConfDif(it.l)).length;
   set('ccc-prog', 'Coletados ' + feitos + ' de ' + tot);
+  const pc = document.getElementById('ccc-prog-conf');
+  if(pc) pc.innerHTML = (ok || dif) ? `Quantidades confirmadas: <b class="ccc-pc-ok">${ok}</b> de ${tot}${dif ? ` · <b class="ccc-pc-dif">${dif} não bateu</b>` : ''}` : '';
   ccPintarSinc();
 }
 function ccColAtualizar(l){
@@ -4830,6 +4852,36 @@ function ccColAbrir(l){
     const por = (typeof nuvemUsuario !== 'undefined' && nuvemUsuario && nuvemUsuario.nome) ? nuvemUsuario.nome : '';
     m.remove();
     ccColGuardar(l, r=>{ if(!Array.isArray(r.coletas)) r.coletas = []; r.coletas.push({ q, em: new Date().toISOString(), por }); });
+  };
+  inp.addEventListener('keydown', e=>{ if(e.key === 'Enter') m.querySelector('[data-m="ok"]').click(); });
+  setTimeout(()=>{ inp.focus(); inp.select(); }, 50);
+}
+/* "Quantos contou de verdade?" — já vem com o total que é pra ter */
+function ccColRealAbrir(l){
+  const it = CC_ITENS.find(x=>x.l === l); if(!it) return;
+  const tot = ccColTotal(l), atual = ccColReal(l);
+  document.getElementById('ccc-modal')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'ccc-modal';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(420px,94vw);">
+      <h3 style="margin-top:0;font-size:15px;">🔢 ${escapeHtml(it.n)}</h3>
+      <div class="help-text" style="margin-bottom:8px;">É pra ter <b>${tot}</b> (depósito + loja + casa). Conte tudo junto.</div>
+      <label style="font-weight:700;">Quantos você contou?</label>
+      <div class="ccc-qtd"><button type="button" data-m="menos">−</button><input id="ccc-qtd" inputmode="numeric" pattern="[0-9]*" value="${atual != null ? atual : tot}"><button type="button" data-m="mais">+</button></div>
+      <div class="modal-actions">${atual != null ? '<button type="button" class="btn btn-danger" data-m="zerar">Apagar conferência</button>' : ''}<button type="button" class="btn" data-m="x">Cancelar</button><button type="button" class="btn btn-primary" data-m="ok">Salvar</button></div></div>`;
+  document.body.appendChild(m);
+  const inp = m.querySelector('#ccc-qtd'), n = ()=>Math.max(parseInt(String(inp.value).replace(/\D/g, ''), 10) || 0, 0);
+  m.querySelector('[data-m="menos"]').onclick = ()=>{ inp.value = Math.max(n() - 1, 0); };
+  m.querySelector('[data-m="mais"]').onclick = ()=>{ inp.value = n() + 1; };
+  m.querySelector('[data-m="x"]').onclick = ()=>m.remove();
+  const z = m.querySelector('[data-m="zerar"]');
+  if(z) z.onclick = ()=>{ m.remove(); ccColGuardar(l, r=>{ r.real = null; r.realEm = null; r.realPor = ''; }); };
+  m.querySelector('[data-m="ok"]').onclick = ()=>{
+    if(String(inp.value).trim() === ''){ m.remove(); return; }
+    const q = n();
+    const por = (typeof nuvemUsuario !== 'undefined' && nuvemUsuario && nuvemUsuario.nome) ? nuvemUsuario.nome : '';
+    m.remove();
+    ccColGuardar(l, r=>{ r.real = q; r.realEm = new Date().toISOString(); r.realPor = por; });
   };
   inp.addEventListener('keydown', e=>{ if(e.key === 'Enter') m.querySelector('[data-m="ok"]').click(); });
   setTimeout(()=>{ inp.focus(); inp.select(); }, 50);
@@ -5110,7 +5162,26 @@ body.cel .cc-aviso{display:none!important;}
 .cc-modo button[aria-pressed="true"]{background:#0081a8;color:#fff;}
 .ccc-chip-conf{color:#8a6100;}
 .ccc-card{background:#fff;border:1px solid var(--cc-linha);border-left:4px solid var(--cc-linha);border-radius:0 8px 8px 0;padding:8px 10px;margin-top:6px;}
-.ccc-card.ccc-ok{border-left-color:var(--cc-ok-bar);background:#f6faf1;}
+/* 11/12/2026: verde e amarelo BEM claros (coletado / parcial); verde escuro = contou e bateu; vermelho = não bateu */
+.ccc-card.ccc-ok{border-left-color:#b9dfa0;background:#fbfdf8;}
+.ccc-ok .ccc-col{background:#eef8e6 !important;border-color:#cfe8bd !important;color:#3b6d11 !important;}
+.ccc-card.ccc-parc{border-left-color:#f6d79a !important;background:#fffdf7 !important;}
+.ccc-parc .ccc-col{background:#fff6e0 !important;border-color:#f3dca6 !important;color:#7a5410 !important;}
+.ccc-card.ccc-real-ok{border-left-color:#1f6b2a;background:#2e7d32;color:#fff;}
+.ccc-card.ccc-real-ok .cc-nm,.ccc-card.ccc-real-ok .ccc-quem{color:#fff;}
+.ccc-card.ccc-real-ok .ccc-q{background:rgba(255,255,255,.18);color:#fff;}
+.ccc-card.ccc-real-ok .ccc-col{background:rgba(255,255,255,.15);border-color:rgba(255,255,255,.4);color:#fff;}
+.ccc-card.ccc-real-dif{border-left-color:#a32020;background:#fdecec;}
+.ccc-card.ccc-real-dif .ccc-quem-real{color:#a32020;font-weight:700;}
+.ccc-q.ccc-tot{background:#1b2328;color:#fff;}
+.ccc-card.ccc-real-ok .ccc-q.ccc-tot{background:#fff;color:#1f6b2a;}
+.ccc-bts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;}
+.ccc-bts .ccc-col{margin-left:0;}
+.ccc-real{min-width:118px;height:38px;border:1px dashed #8aa0ab;border-radius:8px;background:#fff;font:inherit;font-size:13px;font-weight:700;color:#33424b;cursor:pointer;touch-action:manipulation;}
+.ccc-real-ok .ccc-real{background:#fff;border:1px solid #fff;color:#1f6b2a;}
+.ccc-real-dif .ccc-real{background:#c62828;border:1px solid #c62828;color:#fff;}
+.ccc-prog-conf{font-size:12.5px;color:#33424b;margin:2px 0 4px;}.ccc-prog-conf:empty{display:none;}
+.ccc-pc-ok{color:#1f6b2a;}.ccc-pc-dif{color:#c62828;}
 .ccc-l1{display:flex;align-items:flex-start;gap:8px;}.ccc-l1 .cc-nm{flex:1;}
 .ccc-obs-btn{flex:none;width:36px;height:32px;border:1px solid var(--cc-linha);border-radius:7px;background:#fff;font-size:16px;opacity:.45;cursor:pointer;padding:0;}
 .ccc-obs-btn.ccc-tem{opacity:1;background:#fff8e1;border-color:#f0c24b;}
@@ -73797,7 +73868,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '11/12/2026 09:35';
+const SISTEMA_VERSAO = '11/12/2026 19:09';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
