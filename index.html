@@ -5294,25 +5294,53 @@ function ciDaLinha(r){
   Object.keys(r).forEach(k=>{ v[ciNorm(k).replace(/ /g, '_')] = r[k]; });
   const pega = (...ks)=>{ for(const k of ks){ if(v[k] != null && String(v[k]).trim() !== '') return String(v[k]).trim(); } return ''; };
   const dist = parseFloat(String(pega('dist_rio_verde_km','distancia','distancia_km','dist_km')).replace(',', '.'));
+  /* 11/12/2026: "o Gemini mandou o JSON e veio sem link do Instagram, tive que colocar um por um" —
+     cada IA chama os campos de um jeito; aceita os nomes dela e, se o link vier com outro nome,
+     acha qualquer endereço de post (instagram.com/p/ ou /reel/) nos campos */
+  const ePost = s=>/instagram\.com\/(p|reel|reels|tv)\//i.test(String(s || ''));
+  let link = pega('link_instagram','link','instagram','link_da_cotacao','link_do_post','link_post','link_cotacao','url_post','url','post');
+  if(!ePost(link)){ const k = Object.keys(v).find(k=>typeof v[k] === 'string' && ePost(v[k])); if(k) link = v[k].trim(); else if(!/^https?:\/\//i.test(link)) link = ''; }
+  const lista = x=>Array.isArray(x) ? x.map(i=>typeof i === 'object' && i ? Object.values(i).join(' · ') : String(i)).map(s=>s.trim()).filter(Boolean) : [];
+  const itensLista = lista(v.itens);
   return {
-    publicado: ciData(pega('publicado','data_publicacao','data'), '08:00').slice(0, 10),
+    publicado: ciData(pega('publicado','data_publicacao','data','publicada_em','publicado_em','data_do_post'), '08:00').slice(0, 10),
     validoAte: ciData(pega('valido_ate','validade','prazo','valido'), '17:00'),
     escola: pega('escola','nome_da_escola','orgao'),
     cnpj: pega('cnpj','cnpj_da_escola','cnpj_escola'),
     cidade: pega('cidade','municipio'),
     dist: isNaN(dist) ? null : Math.round(dist),
     objeto: pega('objeto','o_que_querem','descricao'),
-    quantidade: pega('quantidade','qtd','itens'),
+    quantidade: pega('quantidade','qtd') || (itensLista.length ? `${itensLista.length} ${itensLista.length === 1 ? 'item' : 'itens'}` : pega('itens')),
+    itensLista: itensLista.slice(0, 60),
+    observacao: pega('observacao','observacoes','obs','nota_da_ia'),
+    endereco: pega('endereco_documento','endereco','endereco_da_escola'),
     email: pega('email','e_mail','email_de_envio'),
     contatoNome: pega('contato_nome','contato','responsavel'),
     contatoTel: pega('contato_telefone','telefone','whatsapp'),
-    link: pega('link_instagram','link','instagram'),
-    perfil: (()=>{ const l = pega('perfil_instagram','perfil','instagram_perfil'); return /instagram\.com\//i.test(l) ? instaLink(l).replace(/[?#].*$/, '') : ''; })(),
+    link,
+    perfil: (()=>{ let l = pega('perfil_instagram','perfil','instagram_perfil');
+      /* "@colegio" → link do perfil */
+      const at = l.match(/^@?([A-Za-z0-9._]{2,30})$/); if(at && !/instagram\.com/i.test(l)) l = 'https://www.instagram.com/' + at[1] + '/';
+      return /instagram\.com\//i.test(l) ? instaLink(l).replace(/[?#].*$/, '') : ''; })(),
     emailSug: pega('email_sugerido'),
     contatosSug: (()=>{ const l = v.contatos_sugeridos || v.contatos || [];
-      return (Array.isArray(l) ? l : []).filter(x=>x && typeof x === 'object').map(x=>({ nome: String(x.nome || '').trim(), tel: String(x.telefone || x.whatsapp || x.fone || '').trim(), onde: String(x.onde_achou || x.onde || '').trim() }))
+      /* em texto: "Celso Pacheco Junior - Diretor, (64) 99248-5208; Secretaria (64) 3453-1234" */
+      if(typeof l === 'string') return ciContatosDoTexto(l);
+      return (Array.isArray(l) ? l : []).map(x=>typeof x === 'string' ? ciContatosDoTexto(x)[0] : x).filter(x=>x && typeof x === 'object').map(x=>({ nome: String(x.nome || '').trim(), tel: String(x.telefone || x.whatsapp || x.fone || x.tel || '').trim(), onde: String(x.onde_achou || x.onde || '').trim() }))
         .filter(x=>ciTelDig(x.tel).length >= 8).slice(0, 8); })()
   };
+}
+/* tira nome + telefone de um texto livre; um contato por telefone achado */
+function ciContatosDoTexto(s){
+  const txt = String(s || ''), saida = [];
+  const re = /(\+?55\s*)?\(?\d{2}\)?\s*9?\s?\d{4}[\s.-]?\d{4}/g;
+  let m, ini = 0;
+  while((m = re.exec(txt))){
+    const nome = txt.slice(ini, m.index).replace(/^[\s;,|/]+|[\s,:;–—-]+$/g, '').replace(/\s+/g, ' ').trim();
+    saida.push({ nome, tel: m[0].trim(), onde: '' });
+    ini = m.index + m[0].length;
+  }
+  return saida.filter(x=>ciTelDig(x.tel).length >= 8).slice(0, 8);
 }
 function ciImportar(linhas, opts){
   const r = { novas:0, jaExistiam:0, porAba:{}, fora:0, vencidas:0, semDados:0 };
@@ -5325,7 +5353,8 @@ function ciImportar(linhas, opts){
     const achada = ciChaves(n).map(k=>indice.get(k)).find(Boolean);
     if(achada){
       /* já existe: NÃO duplica e NÃO mexe no que foi decidido — só completa o que estava vazio */
-      ['email','contatoNome','contatoTel','link','cidade','quantidade','validoAte','cnpj'].forEach(k=>{ if(!achada[k] && n[k]) achada[k] = n[k]; });
+      ['email','contatoNome','contatoTel','link','cidade','quantidade','validoAte','cnpj','publicado','observacao','endereco'].forEach(k=>{ if(!achada[k] && n[k]) achada[k] = n[k]; });
+      if(!(achada.itensLista && achada.itensLista.length) && n.itensLista && n.itensLista.length) achada.itensLista = n.itensLista;
       if(achada.dist == null && n.dist != null) achada.dist = n.dist;
       if(!achada.perfil && n.perfil) achada.perfil = n.perfil;
       if(!achada.emailSug && n.emailSug) achada.emailSug = n.emailSug;
@@ -6072,7 +6101,7 @@ function ciCardHtml(c, hist){
       <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}</div>
       <div class="ci-l2">${l2}</div>
       <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
-      ${extra}
+      ${ciDetalhesHtml(c)}${extra}
       <div class="ci-contatos ci-l4">${cont}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details></div>
     </div>
     <div class="ci-cmp-dir"><div class="ci-dir">${dir}</div>${dirBtn}</div>
@@ -6082,11 +6111,21 @@ function ciCardHtml(c, hist){
     <div class="ci-l1"><div class="ci-escola" title="${escapeAttr(ciNomeTela(c))}">${escapeHtml(ciNomeTela(c) || '(sem nome)')}</div>${comRes ? '<span class="ci-tag-res">📣 saiu resultado</span>' : ''}${luc ? '' : `<div class="ci-dir">${dir}</div>`}</div>
     <div class="ci-l2">${l2}</div>
     <div class="ci-obj" title="${escapeAttr((c.objeto || '') + (c.quantidade ? ' · ' + c.quantidade : ''))}">${escapeHtml(c.objeto || '—')}${c.quantidade ? ' · ' + escapeHtml(c.quantidade) : ''}</div>
-    ${extra}
+    ${ciDetalhesHtml(c)}${extra}
     <div class="ci-acoes">${ac}<details class="ci-mais"><summary class="btn btn-sm">⋯ Mais</summary><div class="ci-menu">${menu}</div></details>${dirBtn ? `<span class="ci-acoes-dir">${dirBtn}</span>` : ''}</div>
     ${cont ? `<div class="ci-contatos ci-l4">${cont}</div>` : ''}
     ${et !== 'descartada' && et !== 'vencida' ? ciSugestoesHtml(c) : ''}
   ${luc ? '</div>' : ''}</div>`;
+}
+/* 11/12/2026: o que a IA mandou além do básico — lista de itens, observação dela e endereço */
+function ciDetalhesHtml(c){
+  const it = Array.isArray(c.itensLista) ? c.itensLista : [];
+  if(!it.length && !c.observacao && !c.endereco) return '';
+  return `<details class="ci-det"><summary>ℹ️ Detalhes${it.length ? ' · ' + it.length + (it.length === 1 ? ' item' : ' itens') : ''}${c.observacao ? ' · observação' : ''}</summary><div class="ci-det-corpo">`
+    + (it.length ? `<ol>${it.map(x=>`<li>${escapeHtml(x)}</li>`).join('')}</ol>` : '')
+    + (c.observacao ? `<div><b>Observação:</b> ${escapeHtml(c.observacao)}</div>` : '')
+    + (c.endereco ? `<div><b>Endereço:</b> ${escapeHtml(c.endereco)}</div>` : '')
+    + '</div></details>';
 }
 /* As 3 tiras do lado direito: venda (verde), custo total (vermelho: produtos + frete +
    comissão + imposto) e lucro (verde claro; vermelho forte se for prejuízo). Sem custo
@@ -6446,6 +6485,7 @@ body:has(#page-orcamentos.active) .orc-filtros-ci{display:flex;}
 .ci-arq-bt{margin-left:auto;background:none;border:1px dashed var(--border);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;color:var(--ink-faint);cursor:pointer;}
 .ci-arq-bt.on{border-style:solid;color:var(--ink);}
 @media (max-width:600px){.ci-placar{justify-content:flex-start;}.ci-pl{align-items:flex-start;min-width:0;}.ci-pl b{font-size:16px;}.ci-pl-dif,.ci-pl-link{text-align:left;}}
+.ci-det{margin:3px 0 2px;font-size:12.5px;}.ci-det>summary{cursor:pointer;color:var(--text-secondary,#666);list-style:none;}.ci-det>summary::-webkit-details-marker{display:none;}.ci-det-corpo{margin-top:4px;padding:7px 10px;background:#f6f7f8;border-radius:8px;line-height:1.45;}.ci-det-corpo ol{margin:0 0 5px;padding-left:20px;}
 .ci-vinc.ok{border-style:solid;color:var(--positive);}
 .ci-card.ci-com-luc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;}
 .ci-luc-esq{grid-column:1;grid-row:1;min-width:0;}
@@ -73757,7 +73797,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '10/12/2026 18:25';
+const SISTEMA_VERSAO = '11/12/2026 09:35';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
