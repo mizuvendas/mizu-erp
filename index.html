@@ -4915,14 +4915,15 @@ function ccfItem(ch){ return ch[0] === 'X' ? ccxLista().find(x=>x.id === ch) : c
 function ccfDados(r){
   const saldo = r ? CC_LOCS.reduce((s,k)=>s + (Number(r[k]) || 0), 0) : 0;
   const conf = r && r.conf !== null && r.conf !== undefined && r.conf !== '' ? Number(r.conf) : null;
-  const st = conf === null ? (saldo > 0 ? 'falta' : 'zero') : conf === saldo ? 'bateu' : conf < saldo ? 'faltou' : 'sobrou';
+  const st = conf === null ? 'falta' : conf === saldo ? 'bateu' : conf < saldo ? 'faltou' : 'sobrou';
   return { saldo, conf, st };
 }
-/* todos os produtos da lista + os "fora da lista", que também estão no depósito */
+/* MESMA ordem da planilha / Contagem, com os "fora da lista" no fim (12/12/2026: "está fora da ordem,
+   o rodo é o primeiro, depois é Aguipel" — os de fora vinham antes e os de saldo 0 ficavam escondidos) */
 function ccfTodos(){
   const regs = new Map(ccLista().filter(Boolean).map(r=>[r.id, r]));
-  return ccxVivos().map(x=>({ ch:x.id, nome:x.nome || '(sem nome)', forn:'➕ Fora da lista', reg:x, x }))
-    .concat(CC_ITENS.map(it=>({ ch:'L' + it.l, nome:it.n, forn:it.f, venc:it.v, reg:regs.get('L' + it.l) || null, it })))
+  return CC_ITENS.map(it=>({ ch:'L' + it.l, nome:it.n, forn:it.f, venc:it.v, reg:regs.get('L' + it.l) || null, it }))
+    .concat(ccxVivos().map(x=>({ ch:x.id, nome:x.nome || '(sem nome)', forn:'➕ Fora da lista', reg:x, x })))
     .map(o=>Object.assign(o, ccfDados(o.reg)));
 }
 function ccfSituTexto(d){
@@ -4951,11 +4952,12 @@ function ccfMontarTela(box){
   const busca = document.getElementById('cc-busca'); busca.value = CC_BUSCA;
   let tb; busca.addEventListener('input', ()=>{ clearTimeout(tb); tb = setTimeout(()=>{ CC_BUSCA = busca.value; CC_LIMITE = 150; CCF_FIXOS.clear(); ccfDesenhar(); }, 120); });
   busca.addEventListener('keydown', e=>{ if(e.key === 'Enter') busca.blur(); });
-  document.getElementById('cc-limpa').addEventListener('click', ()=>{ busca.value = ''; CC_BUSCA = ''; CCF_FIXOS.clear(); ccfDesenhar(); });
+  document.getElementById('cc-limpa').addEventListener('click', ()=>{ ccfSoltar(); busca.value = ''; CC_BUSCA = ''; CCF_FIXOS.clear(); ccfDesenhar(); });
   document.getElementById('cc-sinc').addEventListener('click', ccSincronizar);
   document.getElementById('cc-bipar').addEventListener('click', ()=>{ if(typeof abrirLeitorCodigoBarras === 'function') abrirLeitorCodigoBarras(c=>ccAchouCodigo(c)); });
   document.getElementById('ccf-sts').addEventListener('click', e=>{
     const b = e.target.closest('[data-st]'); if(!b) return;
+    ccfSoltar();
     CCF_ST = b.dataset.st; CC_LIMITE = 150; CCF_FIXOS.clear();
     box.querySelectorAll('#ccf-sts [data-st]').forEach(x=>x.setAttribute('aria-pressed', String(x === b)));
     ccfDesenhar();
@@ -4964,7 +4966,7 @@ function ccfMontarTela(box){
   ['click','input','focusin'].forEach(ev=>lista.addEventListener(ev, ()=>{ CC_MEXEU = Date.now(); }, true));
   lista.addEventListener('click', e=>{
     const b = e.target.closest('button'); if(!b) return;
-    if(b.dataset.acao === 'maislista'){ CC_LIMITE += 150; ccfDesenhar(); }
+    if(b.dataset.acao === 'maislista'){ ccfSoltar(); CC_LIMITE += 150; ccfDesenhar(); }
     if(b.dataset.acao === 'novofora') ccxAbrirForm(null, b.dataset.cod || '');
   });
   lista.addEventListener('focusin', e=>{ if(e.target.matches('input.ccf-q')) e.target.select(); });
@@ -4987,6 +4989,8 @@ function ccfMontarTela(box){
   try{ new ResizeObserver(ajusta).observe(topo); }catch(e){}
   window.addEventListener('resize', ajusta); setTimeout(ajusta, 50);
 }
+/* ela apertou um botão (filtro, limpar, mostrar mais): solta o campo, senão a lista não troca */
+function ccfSoltar(){ const a = document.activeElement; if(a && a.matches('input.ccf-q')) a.blur(); }
 function ccfDesenhar(){
   const lista = document.getElementById('cc-lista'); if(!lista) return;
   const todos = ccfTodos();
@@ -5000,6 +5004,7 @@ function ccfDesenhar(){
     if(o.it ? !ccCasa(o.it, termos) : !foraOk.has(o.ch)) return false;
     if(CCF_ST === 'todos' || CCF_FIXOS.has(o.ch)) return true;
     if(termos.length && CCF_ST === 'falta') return true;   /* procurou/bipou: mostra mesmo o já conferido */
+    if(CCF_ST === 'zero') return o.st === 'falta' && o.saldo === 0;
     return o.st === CCF_ST;
   });
   if(!lst.length){ lista.innerHTML = '<div class="cc-vazio">' + (CC_BUSCA ? 'Nada encontrado para essa busca.' : 'Nenhum item neste filtro.') + '</div>'; return; }
@@ -5011,7 +5016,7 @@ function ccfDesenhar(){
 function ccfContar(todos){
   todos = todos || ccfTodos();
   const n = { falta:0, bateu:0, faltou:0, sobrou:0, zero:0, todos:todos.length };
-  todos.forEach(o=>{ n[o.st]++; });
+  todos.forEach(o=>{ n[o.st]++; if(o.st === 'falta' && o.saldo === 0) n.zero++; });
   Object.keys(n).forEach(k=>{ const el = document.getElementById('ccf-n-' + k); if(el) el.textContent = n[k]; });
   const feitos = n.bateu + n.faltou + n.sobrou, p = document.getElementById('ccf-prog');
   if(p) p.textContent = 'Conferidos ' + feitos + ' de ' + (feitos + n.falta);
@@ -74011,7 +74016,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '12/12/2026 00:59';
+const SISTEMA_VERSAO = '12/12/2026 15:29';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
