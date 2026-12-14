@@ -47674,15 +47674,31 @@ function licPgApagar(id, n){
   confirmAction('Apagar a pesquisa do item ' + n, 'Apagar os preços ganhos guardados deste item?', ()=>{
     const a = licAchar(id); delete a.precosGanhos[n]; saveState(); licAbaProc[id] = 'precos'; renderPortalLicitacoes(); }, 'Apagar');
 }
-function licPgHtml(l, lista){
+/* Da precificação: só a tabela de preços ganhos de UM item, pra olhar e
+   fechar sem sair da tela (pesquisar/colar continua na aba da análise). */
+function licPgAbrirItem(id, n){
+  const l = licAchar(id); if(!l) return;
+  const x = licPgLista(l).find(i=>i.n === Number(n));
+  if(!x || !(l.precosGanhos||{})[x.n]){ showToast('Este item ainda não tem preços ganhos pesquisados.', 'info'); return; }
+  const velho = document.getElementById('lic-pg-ver'); if(velho) velho.remove();
+  const m = document.createElement('div');
+  m.id = 'lic-pg-ver'; m.className = 'modal-overlay open';
+  m.innerHTML = `<div class="modal-box" style="width:min(1100px,96vw);max-width:96vw;max-height:92vh;overflow-y:auto;">
+    <h3 style="margin-top:0;">💰 Preços ganhos em Goiás — item ${String(x.n).padStart(2,'0')}</h3>
+    ${licPgHtml(l, [x], true)}
+    <div class="modal-actions"><button type="button" class="btn" data-fechar>Fechar</button></div></div>`;
+  m.addEventListener('click', ev=>{ if(ev.target === m || ev.target.closest('[data-fechar]')) m.remove(); });
+  document.body.appendChild(m);
+}
+function licPgHtml(l, lista, soVer){
   const j = licPgJanela(), pg = l.precosGanhos || {};
   if(!lista.length) return '<p class="help-text">Esta dispensa ainda não tem itens. Leia o edital na aba "Pergunta para a IA" primeiro.</p>';
-  return `<div class="lic-pg-topo">
+  return `${soVer ? '' : `<div class="lic-pg-topo">
       <div><h3 style="margin:0 0 4px;">💰 Preços ganhos em Goiás</h3>
       <p class="help-text" style="margin:0;">Copie o pedido de <b>um item</b> (ou de todos), cole no Gemini, e cole a resposta de volta. Pesquisa só <b>dispensas</b> de <b>Goiás</b>, de <b>${j.deTxt}</b> a <b>${j.ateTxt}</b> (sempre os últimos 12 meses).</p></div>
       <div class="lic-pg-bts"><button type="button" class="btn btn-sm" onclick="licPgCopiar('${l.id}')">📋 Copiar pedido de todos os itens</button>
       <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}')">📥 Colar resposta de todos</button></div>
-    </div>
+    </div>`}
     <div class="lic-pg-lista">${lista.map(x=>{
       const g = pg[x.n], r = licPgResumo(g), res = g ? g.resultados : [];
       const foraN = res.filter(z=>z.fora).length;
@@ -47690,16 +47706,16 @@ function licPgHtml(l, lista){
         <div class="lic-pg-cab"><span class="num">${String(x.n).padStart(2, '0')}</span>
           <div class="desc">${escapeHtml(x.descricao.slice(0, 160))}${x.descricao.length > 160 ? '…' : ''}
             <small>${x.qtd} ${escapeHtml(x.unidade)}${x.teto > 0 ? ' · teto ' + escapeHtml(fmtMoney(x.teto)) + (x.qtd > 1 ? ' (' + escapeHtml(fmtMoney(x.teto / x.qtd)) + ' cada)' : '') : ''}</small></div>
-          <div class="bts"><button type="button" class="btn btn-sm btn-primary" onclick="licPgCopiar('${l.id}',${x.n})">📋 Copiar pedido</button>
-            <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}',${x.n})">📥 Colar resposta</button></div></div>
+          ${soVer ? '' : `<div class="bts"><button type="button" class="btn btn-sm btn-primary" onclick="licPgCopiar('${l.id}',${x.n})">📋 Copiar pedido</button>
+            <button type="button" class="btn btn-sm" onclick="licPgColar('${l.id}',${x.n})">📥 Colar resposta</button></div>`}</div>
         ${!g ? '<div class="lic-pg-res vazio">Ainda sem pesquisa.</div>' : `<div class="lic-pg-res">
           ${r ? `<b>Ganho em Goiás (12 meses): ${r.n} resultado${r.n === 1 ? '' : 's'}</b> — menor <b>${escapeHtml(fmtMoney(r.min))}</b> · média <b class="lic-pg-media">${escapeHtml(fmtMoney(r.media))}</b> · maior <b>${escapeHtml(fmtMoney(r.max))}</b>${x.teto > 0 ? ` <small>(nosso teto por unidade: ${escapeHtml(fmtMoney(x.teto / x.qtd))})</small>` : ''}` : '<b>A IA não achou resultado de Goiás nos 12 meses.</b>'}
           <small> · pesquisado em ${escapeHtml(assinadoDataCurta ? assinadoDataCurta(g.em) : '')}${foraN ? ` · ${foraN} separado${foraN === 1 ? '' : 's'} (fora de Goiás / do prazo / não é dispensa)` : ''}</small>
-          ${res.length ? `<details class="lic-pg-det"><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr><th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
+          ${res.length ? `<details class="lic-pg-det"${soVer ? ' open' : ''}><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr><th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
             ${res.map(z=>`<tr class="${z.fora ? 'fora' : ''}"><td>${escapeHtml(z.orgao)}${z.modalidade || z.numero ? `<small>${escapeHtml([z.modalidade, z.numero].filter(Boolean).join(' '))}</small>` : ''}</td><td>${escapeHtml(z.cidade)}${z.uf && z.uf !== 'GO' ? ' / ' + escapeHtml(z.uf) : ''}</td><td style="white-space:nowrap;">${escapeHtml(licPgData(z.data) ? licPgData(z.data).toLocaleDateString('pt-BR') : z.data)}</td>
               <td>${escapeHtml(z.descricao)}${z.fora ? `<small class="lic-pg-fora">não conta: ${escapeHtml(z.fora)}</small>` : ''}</td><td>${escapeHtml(z.marca)}</td><td style="text-align:right;white-space:nowrap;">${z.valor > 0 ? escapeHtml(fmtMoney(z.valor)) : '—'}</td><td>${escapeHtml(z.vencedor)}</td>
               <td>${z.link ? `<a href="${escapeAttr(z.link)}" target="_blank" rel="noopener">🔗</a>` : ''}</td></tr>`).join('')}
-          </tbody></table><button type="button" class="btn btn-sm" style="margin-top:6px;" onclick="licPgApagar('${l.id}',${x.n})">🗑 Apagar esta pesquisa</button></details>` : ''}
+          </tbody></table>${soVer ? '' : `<button type="button" class="btn btn-sm" style="margin-top:6px;" onclick="licPgApagar('${l.id}',${x.n})">🗑 Apagar esta pesquisa</button>`}</details>` : ''}
         </div>`}
       </div>`; }).join('')}</div>
     <style>
@@ -51708,6 +51724,25 @@ function licAbrirTodosItens(abrir){
   renderPortalLicitacoes();
 }
 
+/* 14/12/2026: "quando eu avançar para a precificação, ter a opção de ver as
+   sugestões daqueles itens… preço, marca… senão toda hora eu tenho que voltar
+   pro menu anterior". Os dois achados da IA, por item, sem sair da tela:
+   🔍 as sugestões de produto (a mesma janela da análise) e 💰 os preços
+   ganhos em Goiás (janela só com a tabela daquele item). Sem pesquisa, nada. */
+function licPrecBotoesIaHtml(l, it, i){
+  const num = Number(it.numero) || i+1;
+  const ms = ((l.comparacao||{}).modelos||[]).filter(m=>(Number(m.item)||1)===num);
+  const g = (l.precosGanhos||{})[num];
+  const r = g ? licPgResumo(g) : null;
+  if(!ms.length && !g) return '';
+  return `<div class="lic-prec-ia" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+    ${ms.length ? `<button type="button" class="btn btn-sm" data-prec-sug="${num}" onclick="licAbrirSugestoes('${l.id}',${num})"
+        title="Os produtos que a IA achou para este item: marca, modelo, preço e link">🔍 Ver sugestões (${ms.length})</button>` : ''}
+    ${g ? `<button type="button" class="btn btn-sm" data-prec-pg="${num}" onclick="licPgAbrirItem('${l.id}',${num})"
+        title="Quanto foi ganho em dispensas de Goiás nos últimos 12 meses">💰 Preços ganhos${r ? `: média ${escapeHtml(fmtMoney(r.media))}` : ' (nada achado)'}</button>` : ''}
+  </div>`;
+}
+
 /* O cabeçalho do item: nome, quantidade e a referência do edital —
    por unidade E no total, que é como ela pensa o lance. */
 function licCabecalhoItem(l, it, i, c, aberto){
@@ -51722,6 +51757,7 @@ function licCabecalhoItem(l, it, i, c, aberto){
         <div style="font-size:12px;color:var(--ink-soft);margin-top:3px;">
           ${c.qtd} ${escapeHtml(it.unidade||'UND')}${it.modelo?` · ${escapeHtml(it.modelo)}`:''}${it.marca?` · ${escapeHtml(it.marca)}`:''}
         </div>
+        ${licPrecBotoesIaHtml(l, it, i)}
       </div>
       <div class="teto">
         REFERÊNCIA DO EDITAL
@@ -74045,7 +74081,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '14/12/2026 17:04';
+const SISTEMA_VERSAO = '14/12/2026 17:35';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
