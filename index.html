@@ -24749,11 +24749,13 @@ function gerarPdfPropostaPublica(orcamento, cliente){
 
   const linhaSeTiver = (rotulo, valor) => {
     const v = (valor == null ? '' : String(valor)).trim();
-    return v ? `<div><span class="cp"><b>${escapeHtml(rotulo)}:</b> ${escapeHtml(v)}</span></div>` : '';
+    /* Linha inteira, QUEBRANDO: prazo de pagamento costuma ser um parágrafo
+       e com nowrap passava da margem e saía cortado no papel. */
+    return v ? `<div class="cl"><b>${escapeHtml(rotulo)}:</b> ${escapeHtml(v)}</div>` : '';
   };
-  const campo = (rotulo, valor) => {
+  const campo = (rotulo, valor, quebra) => {
     const v = (valor == null ? '' : String(valor)).trim();
-    return v ? `<span class="cp"><b>${escapeHtml(rotulo)}:</b> ${escapeHtml(v)}</span>` : '';
+    return v ? `<span class="cp${quebra ? ' quebra' : ''}"><b>${escapeHtml(rotulo)}:</b> ${escapeHtml(v)}</span>` : '';
   };
 
   const linhasItens = orcamento.itens.map((it, idx) => `
@@ -24778,31 +24780,33 @@ function gerarPdfPropostaPublica(orcamento, cliente){
       @page{ size:A4; margin:0; }
       *{ -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important;
          box-sizing:border-box; }
-      body{ font-family:"Times New Roman", Georgia, serif; font-size:10pt; color:#000;
+      body{ font-family:"Times New Roman", Georgia, serif; font-size:11pt; color:#000;
             margin:0; padding:10mm 14mm; line-height:1.28; }
       .topo{ display:flex; align-items:center; gap:16px; padding-bottom:10px; border-bottom:2.5px solid #000; }
       .topo img{ height:58px; }
       .topo .emp{ flex:1; text-align:right; line-height:1.35; }
       .topo .emp .rs{ font-size:13.5pt; font-weight:bold; letter-spacing:.4px; }
-      .topo .emp .l{ font-size:9pt; }
+      .topo .emp .l{ font-size:10pt; }
       .doc-titulo{ text-align:center; font-size:12pt; font-weight:bold; letter-spacing:1.2px;
                    margin:11px 0 2px; text-transform:uppercase; }
-      .doc-sub{ text-align:center; font-size:9.5pt; margin-bottom:9px; }
+      .doc-sub{ text-align:center; font-size:10.5pt; margin-bottom:9px; }
       .cp{ display:inline-block; margin-right:22px; white-space:nowrap; }
+      .cp.quebra{ display:inline; white-space:normal; }
+      .cl{ margin:1.5px 0; text-align:justify; }
       .lin{ margin:1.5px 0; }
       p.just{ text-align:justify; margin:7px 0; }
-      .secao{ font-size:9pt; font-weight:bold; letter-spacing:1.3px; text-transform:uppercase;
+      .secao{ font-size:10pt; font-weight:bold; letter-spacing:1.3px; text-transform:uppercase;
               border-bottom:1px solid #000; padding-bottom:2px; margin:11px 0 6px; }
       .objeto{ text-align:justify; margin:4px 0 2px; }
-      table{ width:100%; border-collapse:collapse; font-size:9pt; }
-      thead th{ background:#E8E8E8; border:1px solid #000; padding:5px 4px; font-size:8.5pt;
+      table{ width:100%; border-collapse:collapse; font-size:10pt; }
+      thead th{ background:#E8E8E8; border:1px solid #000; padding:5px 4px; font-size:9pt;
                 letter-spacing:.4px; text-transform:uppercase; }
       tbody td{ border:1px solid #000; padding:5px; vertical-align:top; }
       td.c{ text-align:center; vertical-align:middle; }
       td.r{ text-align:right; vertical-align:middle; white-space:nowrap; }
       td.desc{ text-align:justify; line-height:1.35; }
       tr.total td{ border:1px solid #000; background:#E8E8E8; font-weight:bold; }
-      .extenso{ margin-top:5px; font-size:9.5pt; font-style:italic; }
+      .extenso{ margin-top:5px; font-size:10.5pt; font-style:italic; }
       /* Data + assinatura andam juntas e NUNCA partidas no meio: assinatura
          cortada na virada da página é proposta que volta do protocolo.
          Enxuto de propósito — bloco alto demais não cabe no pé da folha e
@@ -24839,7 +24843,7 @@ function gerarPdfPropostaPublica(orcamento, cliente){
       <p class="just">A empresa ${escapeHtml(DADOS_EMPRESA.razaoSocial)}, com sede na cidade de
       Rio Verde, Goiás, inscrita no CNPJ sob o nº ${escapeHtml(DADOS_EMPRESA.cnpj)}, abaixo
       assinada por seu representante legal, interessada na participação do presente pregão,
-      propõe a esse Fundo Municipal o fornecimento do objeto deste ato convocatório, de acordo
+      propõe ${cliente && cliente.nome ? artigoOrgao(cliente.nome).toLowerCase() + ' ' + escapeHtml(cliente.nome) : 'a esse órgão'} o fornecimento do objeto deste ato convocatório, de acordo
       com a presente proposta comercial, nas seguintes condições.</p>
 
       ${p.objeto ? `<div class="secao">Objeto</div><div class="objeto">${escapeHtml(p.objeto)}</div>` : ''}
@@ -24847,7 +24851,7 @@ function gerarPdfPropostaPublica(orcamento, cliente){
       <div class="secao">Dados do proponente</div>
       <div class="lin">${campo('Nome fantasia', E.nomeFantasia)}${campo('Classificação empresarial', E.classificacao)}${campo('Porte', E.porte)}</div>
       <div class="lin">${campo('CNPJ', DADOS_EMPRESA.cnpj)}${campo('Inscrição estadual', E.inscricaoEstadual)}${campo('Inscrição municipal', E.inscricaoMunicipal)}</div>
-      <div class="lin">${campo('Endereço', E.endereco)}${campo('Bairro', E.bairro)}</div>
+      <div class="lin">${campo('Endereço', E.endereco, true)}&nbsp;&nbsp;&nbsp; ${campo('Bairro', E.bairro)}</div>
       <div class="lin">${campo('Cidade', E.cidade)}${campo('Estado', E.estado)}${campo('CEP', E.cep)}</div>
       <div class="lin">${campo('Telefone', E.telefone)}${campo('E-mail', E.email)}</div>
 
@@ -42578,6 +42582,29 @@ function licGerarUmaDeclaracao(id, qual, local){
 /* 07/12/2026: DECLARAÇÃO UNIFICADA — um PDF só com todas as declarações que
    os editais pedem (modelo: Anexo II da Dispensa 88/2026 UniRV). Os dados da
    licitação (nº, objeto, órgão) e da empresa mudam sozinhos a cada edital. */
+/* 14/12/2026: "À FUNDO MUNICIPAL" estava errado — o artigo depende do
+   órgão. Olha a PRIMEIRA palavra: Fundo, Município, Conselho, Instituto…
+   levam "Ao"; Prefeitura, Secretaria, Câmara, Fundação… levam "À".
+   Palavra desconhecida: terminada em -a, -ção, -dade, -gem é feminina; o
+   resto (e siglas como SAAE) fica masculino. Devolve 'Ao' ou 'À'. */
+function artigoOrgao(nome){
+  const w = String(nome||'').trim().split(/\s+/)[0] || '';
+  const s = w.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  if(!s) return 'À';
+  const FEM = ['prefeitura','secretaria','camara','fundacao','escola','autarquia','agencia','universidade',
+    'assembleia','procuradoria','defensoria','controladoria','companhia','empresa','superintendencia',
+    'diretoria','coordenadoria','creche','unidade','policia','assistencia','caixa','comissao','gerencia','faculdade'];
+  const MASC = ['fundo','municipio','conselho','instituto','consorcio','hospital','governo','estado','tribunal',
+    'centro','departamento','servico','colegio','ministerio','comando','exercito','gabinete','nucleo',
+    'cras','creas','caps','posto','orgao','poder','legislativo','executivo','batalhao','corpo','setor'];
+  if(FEM.includes(s)) return 'À';
+  if(MASC.includes(s)) return 'Ao';
+  /* sigla antes do nome por extenso ("UniRV - Universidade de Rio Verde",
+     "SAAE – Serviço Autônomo…"): quem manda é a palavra depois do traço */
+  const m = String(nome).match(/\s[-–—]\s+(\S+)/);
+  if(m){ const resto = String(nome).slice(String(nome).indexOf(m[1])); return artigoOrgao(resto); }
+  return /(a|cao|dade|gem)$/.test(s) ? 'À' : 'Ao';
+}
 function licEsferaOrgao(orgao){
   const o = String(orgao||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
   if(/federal|uniao|ministerio|instituto federal|ifgoiano|if goiano|ufg|ufj|exercito|policia federal/.test(o)) return 'Federal';
@@ -42630,7 +42657,9 @@ function licDeclaracaoUnificadaHtml(l, local){
       .topo img{ height:64px; border-radius:6px; }
       .topo .rs{ font-size:13pt; font-weight:bold; color:#14506a; }
       .topo .rs small{ font-size:9.5pt; font-weight:normal; color:#111; }
-      .topo .l{ font-size:9pt; }
+      .topo .l{ font-size:10pt; }
+      /* na TELA, do tamanho da folha A4: espalhado na janela larga parecia letra miúda */
+      @media screen{ html{ background:#e9ecee; } body{ max-width:210mm; margin:16px auto; background:#fff; padding:20mm; box-shadow:0 2px 10px rgba(0,0,0,.15); } }
       h1{ text-align:center; font-size:14pt; margin:16px 0 10px; letter-spacing:.3px; }
       p{ margin:0 0 6px; text-align:justify; }
       .quadro{ border:1px solid #999; padding:8px 12px; margin:10px 0 12px; line-height:1.6; }
@@ -42653,7 +42682,7 @@ function licDeclaracaoUnificadaHtml(l, local){
     <h1>DECLARAÇÃO UNIFICADA</h1>
     ${proc ? `<p><b>${h(mod)} n. ${h(proc)}</b>${l.protocolo?' — Protocolo '+h(l.protocolo):''}</p>` : ''}
     ${objeto ? `<p>Objeto: ${h(objeto)}</p>` : ''}
-    ${orgao ? `<p>À ${h(orgao)}.</p>` : ''}
+    ${orgao ? `<p>${(()=>{ const a = artigoOrgao(orgao); return String(orgao)===String(orgao).toUpperCase() ? a.toUpperCase() : a; })()} ${h(orgao)}.</p>` : ''}
     <p>Senhor(a) ${ehPregao?'Pregoeiro(a)':'Agente de Contratação'},</p>
     <div class="quadro">
       <div class="t">DADOS DA PROPONENTE</div>
@@ -74016,7 +74045,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '12/12/2026 15:29';
+const SISTEMA_VERSAO = '14/12/2026 17:04';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
