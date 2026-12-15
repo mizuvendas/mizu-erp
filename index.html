@@ -58171,7 +58171,7 @@ function cpAbrirEscondidos(){
         ${chaves.map(k=>`
           <div class="cp-linha-grupo">
             <span style="flex:1 1 auto;min-width:0;">${escapeHtml(nome(k))}</span>
-            <button type="button" class="btn btn-sm" onclick="cpMostrar('${escapeAttr(k)}'); this.closest('.modal-overlay').remove(); renderSugestaoCompra(); cpAbrirEscondidos();">Trazer de volta</button>
+            <button type="button" class="btn btn-sm" data-chave="${escapeAttr(k)}" onclick="cpMostrar(this.dataset.chave); this.closest('.modal-overlay').remove(); renderSugestaoCompra(); cpAbrirEscondidos();">Trazer de volta</button>
           </div>`).join('')}
       </div>`}
       <div class="modal-actions">
@@ -58301,7 +58301,7 @@ function cpRecomecar(){
   });
   const livres = new Set(cpItensLivres().map(i=>i.id));
   cpGrupos().forEach(g=>{
-    g.produtoIds = [...new Set((g.produtoIds||[]).filter(k=>!String(k).startsWith('mc_') && !livres.has(k)))];
+    g.produtoIds = [...new Set((g.produtoIds||[]).filter(k=>!String(k).startsWith('mc_') && !String(k).startsWith('sumido:') && !livres.has(k)))];
   });
   c.mesclas = []; c.mesclasRemovidas = {};
   c.decisao = {}; c.escondidos = {}; c.apelidos = {}; c.custos = {};
@@ -58384,9 +58384,9 @@ function cpLinhasBrutas(){
     if(!partes.length) return;
     const junto = { produtoId: null, chave: m.id, livre: false, mescla: m,
                     nomeOriginal: m.nome, marca: '', porMes: {}, total: 0,
-                    unidadeLivre: partes[0].produtoId
-                      ? (((STATE.produtos||[]).find(x=>x.id===partes[0].produtoId)||{}).unidade || 'UN')
-                      : (partes[0].unidadeLivre || 'UN'),
+                    unidadeLivre: (()=>{ const pp = partes.find(x=>x.produtoId) || partes[0];
+                      return pp.produtoId ? (((STATE.produtos||[]).find(x=>x.id===pp.produtoId)||{}).unidade || 'UN')
+                                          : (pp.unidadeLivre || 'UN'); })(),
                     estoqueJunto: 0, custoJunto: 0, juntados: [] };
     let pesoCusto = 0;
     partes.forEach(p=>{
@@ -58740,6 +58740,8 @@ function renderSugestaoCompra(){
 
 function cpIrPara(pagina){
   cpVoltarAoTopo = true;   /* outra etapa, outra lista: aí o topo é o certo */
+  if(cpModoEsc){ cpModoEsc = false; cpMarcadosEsconder.clear(); }
+  cpEscondeuAgora = 0;
   cpPagina = pagina;
   cpBusca = '';   /* trocar de etapa limpa a busca: filtro de uma etapa escondendo item na outra confunde */
   renderSugestaoCompra();
@@ -58774,6 +58776,8 @@ function cpCabecalhoHtml(linhas, pagina){
       <div><div class="cp-rot">Custo estimado</div><div class="cp-num" style="font-family:var(--font-num);">${fmtMoney(r.custo)}</div></div>
       ${pagina===1?`<div class="cp-acoes">
         ${cpQuantosEscondidos() ? `<button class="btn btn-sm" onclick="cpAbrirEscondidos()">Escondidos (${cpQuantosEscondidos()})</button>` : ''}
+        <button class="btn btn-sm" id="cp-btn-modo-esconder" onclick="cpModoEsconder(${cpModoEsc?'false':'true'})" title="Clique nos itens que não vai comprar e esconda todos de uma vez">${cpModoEsc?'✕ Sair do esconder':'🚫 Esconder itens'}</button>
+        <button class="btn btn-sm btn-primary" id="cp-btn-revisar" onclick="cpAbrirRevisar()" title="O sistema procura os parecidos e você decide, um grupo por vez">🔗 Revisar parecidos</button>
         <button class="btn btn-sm" onclick="cpAbrirJuntar()">Juntar itens</button>
         <button class="btn btn-sm" onclick="cpAbrirColunas()">Colunas</button>
         <button class="btn btn-sm" onclick="cpAbrirGrupos()">Grupos (${cpGrupos().length})</button>
@@ -58823,12 +58827,13 @@ function cpRenderPagina1(box){
     ${cpTrilhaHtml()}
     ${cpFiltrosHtml()}
     ${cpCabecalhoHtml(todas, 1)}
+    ${cpFaixaEsconderHtml()}
     ${cpBuscaHtml(linhas.length, todas.length)}
     ${todas.length===0 ? `<div class="card"><p class="help-text" style="margin:0;">Nenhuma venda nesse período. Use <b>+ Acrescentar item</b> pra montar a compra mesmo assim.</p></div>`
      : linhas.length===0 ? `<div class="card"><p class="help-text" style="margin:0;">Nenhum item casa com <b>${escapeHtml(cpBusca)}</b>. <button type="button" class="btn btn-sm" onclick="cpBuscar('')">Limpar a busca</button></p></div>` : `
     <div class="card" style="overflow:hidden;">
       <div class="cp-wrap">
-        <table class="data-table cp-tabela">
+        <table class="data-table cp-tabela ${cpModoEsc?'cp-modo-esconder':''}" ${cpModoEsc?'onclick="cpCliqueEsconder(event)"':''}>
           <thead><tr>
             <th style="min-width:260px;">Produto</th>
             ${cpVer('meses')?meses.map(m=>`<th class="num">${escapeHtml(cpMesCurto(m))}</th>`).join(''):''}
@@ -58840,7 +58845,7 @@ function cpRenderPagina1(box){
           </tr></thead>
           <tbody>
             ${linhas.map(l=>`
-              <tr class="cp-l-${cpEstadoDaLinha(l)||'nada'}">
+              <tr class="cp-l-${cpEstadoDaLinha(l)||'nada'}${cpModoEsc && cpMarcadosEsconder.has(l.chave)?' cp-vai-sumir':''}">
                 <td>
                   <div class="cp-nome-cel">
                     <div style="min-width:0;">
@@ -58863,7 +58868,10 @@ function cpRenderPagina1(box){
                            onclick="cpAbrirRenomear('${escapeAttr(l.chave)}')">✏️</button>
                          <button type="button" class="cp-mini" title="Juntar este item com outro igual"
                            onclick="cpAbrirJuntar('${escapeAttr(l.chave)}')">⊕</button>
-                         ${cpCaixaMarcar(l)}`:''}
+                         ${cpCaixaMarcar(l)}`
+                         : `<button type="button" class="cp-mini" title="Juntar este item com o produto certo" data-chave="${escapeAttr(l.chave)}"
+                           onclick="cpAbrirJuntar(this.dataset.chave)">⊕</button>
+                         ${cpCaixaMarcar(l)}`}
                          ${l.livre?`<button type="button" class="cp-mini" title="Tirar este item da compra"
                            onclick="cpConfirmarRemoverLivre('${escapeAttr(l.chave)}')">✕</button>`:''}`}
                   </div>
@@ -58914,7 +58922,43 @@ function cpRenderPagina1(box){
   liga('cp-percentual', e=>{ const c2 = cpCfg(); c2.percentual = Math.max(1, parseFloat(e.target.value)||70);
     saveState(); renderSugestaoCompra(); });
   liga('cp-ordem', e=>cpSetOrdem(e.target.value));
+  /* no modo esconder só a caixinha responde: nada de mudar quantidade sem querer */
+  if(cpModoEsc) box.querySelectorAll('.cp-tabela tbody input:not(.cp-marca), .cp-tabela tbody select, .cp-tabela tbody button')
+    .forEach(e=>{ e.disabled = true; });
   cpPintarBarraMarcados();
+}
+
+/* ---------- MODO ESCONDER (15/12/2026) ----------
+   "clicar em algum lugar que eu quero esconder, e aí eu vou clicando em todos
+    os itens… primeiro eu vou esconder todos que eu não quero, e depois eu vou
+    vincular". Usa as mesmas marcas da caixinha; muda só que a LINHA INTEIRA
+   vira o botão. Nada some até ela confirmar, pra lista não pular. */
+let cpModoEsc = false;
+let cpEscondeuAgora = 0;   /* mostra o atalho "Agora revisar parecidos" */
+function cpModoEsconder(ligar){
+  cpModoEsc = !!ligar;
+  cpEscondeuAgora = 0;
+  if(!cpModoEsc) cpMarcadosEsconder.clear();
+  renderSugestaoCompra();
+}
+function cpCliqueEsconder(ev){
+  if(ev.target.classList.contains('cp-marca')) return;   /* teclado: a caixinha cuida dela mesma */
+  const tr = ev.target.closest('tbody tr');
+  const caixa = tr && tr.querySelector('.cp-marca');
+  if(!caixa) return;
+  caixa.checked = !caixa.checked;
+  cpMarcar(caixa.dataset.chave, caixa.checked);
+}
+function cpFaixaEsconderHtml(){
+  const faixa = (cor, conteudo)=>`<div class="card" id="cp-faixa-esconder" style="padding:11px 16px;margin-bottom:12px;display:flex;
+    gap:12px;align-items:center;flex-wrap:wrap;border-left:4px solid ${cor};">${conteudo}</div>`;
+  if(cpModoEsc) return faixa('var(--negative)', `<span style="flex:1 1 260px;"><b>🚫 Modo esconder.</b>
+    Clique em qualquer lugar da linha do que não vai comprar. Clicou errado, clique de novo. Pode usar a busca no meio.</span>`);
+  if(cpEscondeuAgora) return faixa('var(--positive)', `<span style="flex:1 1 260px;"><b>${cpEscondeuAgora} ite${cpEscondeuAgora>1?'ns escondidos':'m escondido'}.</b>
+    Se quiser, o próximo passo é juntar os repetidos.</span>
+    <button type="button" class="btn btn-sm btn-primary" id="cp-btn-agora-revisar" onclick="cpEscondeuAgora=0;renderSugestaoCompra();cpAbrirRevisar()">Agora revisar parecidos ›</button>
+    <button type="button" class="btn btn-sm" onclick="cpEscondeuAgora=0;renderSugestaoCompra()">Depois</button>`);
+  return '';
 }
 
 /* ---------- marcar vários e esconder de uma vez ----------
@@ -58930,10 +58974,13 @@ function cpCaixaMarcar(l){
     aria-label="Marcar ${escapeAttr(l.nome)} para esconder"
     style="width:17px;height:17px;cursor:pointer;accent-color:var(--negative);margin:0 2px;flex:0 0 auto;"
     data-chave="${escapeAttr(l.chave)}" ${cpMarcadosEsconder.has(l.chave)?'checked':''}
-    onchange="cpMarcar('${escapeAttr(l.chave)}', this.checked)">`;
+    onchange="cpMarcar(this.dataset.chave, this.checked)">`;
 }
 function cpMarcar(chave, sim){
   if(sim) cpMarcadosEsconder.add(chave); else cpMarcadosEsconder.delete(chave);
+  if(cpModoEsc) document.querySelectorAll('.cp-modo-esconder .cp-marca').forEach(c=>{
+    if(c.dataset.chave === chave) c.closest('tr').classList.toggle('cp-vai-sumir', !!sim);
+  });
   cpPintarBarraMarcados();
 }
 function cpDesmarcarTodos(){
@@ -58947,8 +58994,8 @@ function cpPintarBarraMarcados(){
   cpMarcadosEsconder.forEach(k=>{ if(!vivas.has(k)) cpMarcadosEsconder.delete(k); });
   let barra = document.getElementById('cp-barra-marcados');
   const box = document.getElementById('sugestao-compra-content');
-  const naTela = !!(box && box.querySelector('.cp-tabela'));
-  if(!cpMarcadosEsconder.size || !naTela){ if(barra) barra.remove(); return; }
+  const naTela = !!(box && (cpModoEsc || box.querySelector('.cp-tabela')));
+  if((!cpMarcadosEsconder.size && !cpModoEsc) || !naTela){ if(barra) barra.remove(); return; }
   if(!barra){
     /* mora DENTRO da tela da Sugestão: trocou de menu, a tela some e a barra junto */
     barra = document.createElement('div');
@@ -58959,6 +59006,12 @@ function cpPintarBarraMarcados(){
     box.appendChild(barra);
   }
   const n = cpMarcadosEsconder.size;
+  if(cpModoEsc){
+    barra.innerHTML = `<strong>${n ? `${n} marcado${n>1?'s':''}` : 'Clique nos itens que quer esconder'}</strong>
+      <button type="button" class="btn btn-sm btn-danger" id="cp-btn-esconder-marcados" onclick="cpEsconderMarcados()" ${n?'':'disabled'}>Esconder ${n>1?'os '+n:(n?'este':'')}</button>
+      <button type="button" class="btn btn-sm" id="cp-btn-cancelar-esconder" onclick="cpModoEsconder(false)">Cancelar</button>`;
+    return;
+  }
   barra.innerHTML = `<strong>${n} marcado${n>1?'s':''}</strong>
     <button type="button" class="btn btn-sm btn-danger" id="cp-btn-esconder-marcados" onclick="cpEsconderMarcados()">Esconder ${n>1?'os '+n:'este'}</button>
     <button type="button" class="btn btn-sm" onclick="cpDesmarcarTodos()">Desmarcar</button>`;
@@ -58974,6 +59027,7 @@ function cpEsconderMarcados(){
     });
     saveState();
     cpMarcadosEsconder.clear();
+    if(cpModoEsc){ cpModoEsc = false; cpEscondeuAgora = linhas.length; cpBusca = ''; }
     renderSugestaoCompra();
     showToast(`${linhas.length} ite${linhas.length>1?'ns escondidos':'m escondido'}. Pra trazer de volta, use "Escondidos" lá em cima.`, 'success');
   };
@@ -59181,9 +59235,252 @@ function cpConfirmarRemoverLivre(chave){
    achar "multiuso" em 256 linhas rolando é o que torna isso impraticável. */
 let cpMarcados = [];
 let cpBuscaJuntar = '';
+let cpJuntarBase = null;   /* o item em que ela clicou no ⊕ */
+
+/* ---------- O QUE PARECE SER O MESMO PRODUTO (15/12/2026) ----------
+   "vou pegar aqui álcool, vou clicar pra juntar, ele já mostrar a sugestão
+    do álcool imediatamente… é muito item".
+   Usa a mesma nota do Vincular produtos (compararProdutos) e acrescenta o
+   que lá não conta: número solto (álcool 46 × 70), cor, aroma e tamanho.
+   Só SUGERE — nada é juntado sem ela mandar. */
+const CP_VARIACOES = {
+  'cor': ['azul','vermelho','vermelha','verde','preto','preta','branco','branca','amarelo','amarela','rosa','laranja','marrom','cinza','transparente','bege'],
+  'aroma': ['lavanda','eucalipto','floral','limao','maca','coco','pinho','jasmim','citrus','neutro','talco','morango','erva','campestre','lilas'],
+  'tamanho': ['pp','p','m','g','gg','xg','pequeno','pequena','medio','media','grande']
+};
+const CP_MESMA_VARIACAO = { vermelha:'vermelho', preta:'preto', branca:'branco', amarela:'amarelo',
+  pequeno:'p', pequena:'p', medio:'m', media:'m', grande:'g' };
+function cpAnalisar(nome){
+  const a = analisarNomeProduto(nome);
+  const txt = normalizarBusca(nome||'').replace(/[#]/g,' ');
+  const toks = txt.split(/[^a-z0-9]+/).filter(Boolean);
+  a.variacoes = {};
+  Object.keys(CP_VARIACOES).forEach(k=>{
+    a.variacoes[k] = new Set(toks.filter(x=>CP_VARIACOES[k].includes(x)).map(x=>CP_MESMA_VARIACAO[x] || x));
+  });
+  /* "100 M" é medida, não tamanho M */
+  if(/\d\s*m\b/.test(txt) && !/\btam/.test(txt)) a.variacoes.tamanho.delete('m');
+  if(/\d\s*g\b/.test(txt) && !/\btam/.test(txt)) a.variacoes.tamanho.delete('g');
+  const semMedida = txt.replace(/\d+\s*[x*]\s*\d+/g,' ').replace(/\bc\/?\s?\d{2,4}\b/g,' ')
+    .replace(/(\d+(?:[.,]\d+)?)\s*([a-z]{1,7})\b/g, (m0, n, u)=>UNIDADES_MEDIDA[u] ? ' ' : m0);
+  a.numeros = new Set((semMedida.match(/\d+(?:[.,]\d+)?/g) || []).map(x=>String(parseFloat(x.replace(',','.')))));
+  return a;
+}
+function cpCompararNomes(a, b){
+  const r1 = compararProdutos(a, b), r2 = compararProdutos(b, a);
+  if(!r1 || !r2) return null;
+  const alertas = r1.alertas.slice();
+  Object.keys(CP_VARIACOES).forEach(k=>{
+    const x = a.variacoes[k], y = b.variacoes[k];
+    if(x.size && y.size && !interseccao(x, y).length) alertas.push(k + ' diferente');
+  });
+  const sobra = (x, y)=>[...x].some(v=>!y.has(v));
+  if(sobra(a.numeros, b.numeros) && sobra(b.numeros, a.numeros)) alertas.push('número diferente');
+  /* quase certo: um nome cabe inteiro dentro do outro. Se cada um tem uma
+     palavra que o outro não tem (Lennox × Lavanda), quem decide é ela. */
+  const uteis = x=>new Set([...x.palavras].filter(p=>!UNIDADES_MEDIDA[p]));
+  const ua = uteis(a), ub = uteis(b), comuns = interseccao(ua, ub).length;
+  const iguais = ua.size > 0 && !sobra(ua, ub) && !sobra(ub, ua);
+  /* uma palavra só em comum ("lixo") não garante: pá de lixo × saco de lixo */
+  const bastam = comuns >= 2 || iguais;
+  /* peça avulsa não é o produto inteiro */
+  const peca = ['refil','cabo','suporte','aparelho'].some(p=>ua.has(p) !== ub.has(p));
+  /* mesmo volume e PESO diferente (saco 100L de 1,7 kg × 4 kg) também é ela quem decide */
+  const doTipo = (x, tipo)=>new Set([...x.medidas].filter(v=>v.startsWith(tipo + ':')));
+  const outroTamanho = ['volume','peso','comprimento','folhas'].some(tipo=>{
+    const x = doTipo(a, tipo), y = doTipo(b, tipo);
+    return x.size && y.size && !interseccao(x, y).length;
+  });
+  const certo = !alertas.length && bastam && !peca && !outroTamanho && !(sobra(ua, ub) && sobra(ub, ua));
+  return { nota: Math.round((r1.nota + r2.nota) / 2), maior: Math.max(r1.nota, r2.nota), alertas, certo, comuns };
+}
+/* O nome que ela lê e o de origem: vale o que combinar melhor. */
+function cpNomesDaLinha(l){
+  const n = [l.nome];
+  if(l.nomeOriginal && l.nomeOriginal !== l.nome) n.push(l.nomeOriginal);
+  return n.map(cpAnalisar);
+}
+function cpCompararLinhas(na, nb){
+  let melhor = null;
+  na.forEach(a=>nb.forEach(b=>{
+    const r = cpCompararNomes(a, b);
+    if(r && (!melhor || r.alertas.length < melhor.alertas.length
+      || (r.alertas.length === melhor.alertas.length && r.nota > melhor.nota))) melhor = r;
+  }));
+  return melhor;
+}
+function cpParecidosDe(chave, linhas){
+  const todas = linhas || cpLinhas();
+  const base = todas.find(l=>l.chave===chave);
+  if(!base) return [];
+  const nb = cpNomesDaLinha(base);
+  return todas.filter(l=>l.chave!==chave)
+    .map(l=>{ const r = cpCompararLinhas(nb, cpNomesDaLinha(l)); return r ? { l, ...r } : null; })
+    .filter(x=>x && x.maior >= 35)
+    .sort((a,b)=>(a.alertas.length?1:0)-(b.alertas.length?1:0) || b.nota-a.nota || b.l.total-a.l.total)
+    .slice(0, 15);
+}
+
+/* "Não são iguais": guardado por PAR de itens de verdade (não pela linha
+   juntada, que pode ser desfeita). Fica fora de CP_CAMPOS_DA_RODADA de
+   propósito: recomeçar a compra não apaga o que ela já respondeu. */
+function cpNaoIguais(){
+  const c = cpCfg();
+  if(!c.naoIguais || typeof c.naoIguais !== 'object') c.naoIguais = {};
+  return c.naoIguais;
+}
+function cpChavesReais(l){ return l.mescla ? (l.mescla.chaves||[]) : [l.chave]; }
+function cpPar(a, b){ return a < b ? a + '|' + b : b + '|' + a; }
+function cpForamSeparados(la, lb){
+  const n = cpNaoIguais();
+  return cpChavesReais(la).some(a=>cpChavesReais(lb).some(b=>n[cpPar(a,b)] === true));
+}
+function cpGuardarNaoIguais(la, lb){
+  const n = cpNaoIguais();
+  cpChavesReais(la).forEach(a=>cpChavesReais(lb).forEach(b=>{ if(a !== b) n[cpPar(a,b)] = true; }));
+}
+
+/* ---------- REVISAR PARECIDOS: um grupo por vez ----------
+   Cada item entra em um grupo só, sempre comparado com o PRIMEIRO do grupo
+   (o que mais vendeu) — comparar em corrente juntaria A com C só porque os
+   dois parecem com B. */
+function cpAcharGruposParecidos(){
+  const linhas = cpLinhas().slice().sort((a,b)=>b.total-a.total || a.nome.localeCompare(b.nome,'pt-BR'));
+  const nomes = new Map(linhas.map(l=>[l.chave, cpNomesDaLinha(l)]));
+  const usados = new Set(), grupos = [];
+  linhas.forEach(base=>{
+    if(usados.has(base.chave)) return;
+    const acha = linhas.filter(l=>l.chave!==base.chave && !usados.has(l.chave))
+      .map(l=>{ const r = cpCompararLinhas(nomes.get(base.chave), nomes.get(l.chave)); return r ? { l, ...r } : null; })
+      .filter(x=>x && x.nota >= 62 && x.comuns > 0 && !x.alertas.length && !cpForamSeparados(base, x.l))
+      .sort((a,b)=>b.nota-a.nota).slice(0, 11);
+    if(!acha.length) return;
+    const marca = x=>normalizarBusca(x.marca||'').trim();
+    usados.add(base.chave); acha.forEach(x=>usados.add(x.l.chave));
+    /* já marcado só o quase certo, e que combina com TODOS os já marcados;
+       marca diferente ela decide */
+    const sim = [base];
+    acha.filter(x=>x.certo).forEach(x=>{
+      const bate = sim.every(s=>!(marca(s) && marca(x.l) && marca(s)!==marca(x.l))
+        && (s === base || (cpCompararLinhas(nomes.get(s.chave), nomes.get(x.l.chave))||{}).certo));
+      if(bate) sim.push(x.l);
+    });
+    grupos.push({ chaves: [base.chave].concat(acha.map(x=>x.l.chave)), marcadas: sim.length > 1 ? sim.map(l=>l.chave) : [] });
+  });
+  /* os quase certos primeiro: é clicar em Juntar e seguir */
+  return grupos.filter(g=>g.marcadas.length).concat(grupos.filter(g=>!g.marcadas.length));
+}
+let cpRevisao = null;   /* { grupos, i, juntados, escondidos, separados } */
+function cpAbrirRevisar(){
+  const grupos = cpAcharGruposParecidos();
+  if(!grupos.length){ showToast('Não achei itens parecidos pra revisar.', 'info'); return; }
+  cpRevisao = { grupos, i: 0, juntados: 0, escondidos: 0, separados: 0 };
+  cpDesenharRevisar();
+}
+function cpFecharRevisar(){
+  const m = document.getElementById('cp-modal-revisar'); if(m) m.remove();
+  cpRevisao = null;
+}
+function cpNomeSugerido(linhas){
+  return cpSemCerquilha(linhas.map(l=>l.nome).sort((a,b)=>a.length-b.length)[0] || 'Itens juntados');
+}
+function cpRevisarLinhas(){
+  const g = cpRevisao && cpRevisao.grupos[cpRevisao.i]; if(!g) return [];
+  const vivas = new Map(cpLinhas().map(l=>[l.chave, l]));
+  return g.chaves.map(k=>vivas.get(k)).filter(Boolean);
+}
+function cpDesenharRevisar(){
+  const r = cpRevisao; if(!r) return;
+  /* a nuvem ou outra ação pode ter tirado item do grupo: pula o que não tem mais par */
+  while(r.i < r.grupos.length && cpRevisarLinhas().length < 2) r.i++;
+  let m = document.getElementById('cp-modal-revisar');
+  if(!m){
+    m = document.createElement('div');
+    m.id = 'cp-modal-revisar'; m.className = 'modal-overlay open';
+    document.body.appendChild(m);
+  }
+  if(r.i >= r.grupos.length){
+    const n = (q, um, varios)=>`<b>${q}</b> ${q===1?um:varios}`;
+    m.innerHTML = `<div class="modal-box" style="max-width:min(520px,94vw);">
+      <h3 style="margin-top:0;">✅ Acabaram os parecidos</h3>
+      <p>${n(r.juntados,'grupo juntado','grupos juntados')} · ${n(r.separados,'marcado como diferente','marcados como diferentes')} · ${n(r.escondidos,'item escondido','itens escondidos')}</p>
+      <p class="help-text">Pra separar um juntado, use o ✂️ da linha. Pra trazer um escondido de volta, use "Escondidos".</p>
+      <div class="modal-actions"><button type="button" class="btn btn-primary" onclick="cpFecharRevisar()">Fechar</button></div></div>`;
+    return;
+  }
+  const g = r.grupos[r.i], linhas = cpRevisarLinhas();
+  const marcadas = linhas.filter(l=>g.marcadas.includes(l.chave));
+  m.innerHTML = `<div class="modal-box" style="max-width:min(760px,95vw);display:flex;flex-direction:column;max-height:90vh;">
+    <h3 style="margin:0 34px 4px 0;">🔗 São o mesmo produto? <span class="cp-sub" id="cp-rev-conta">${r.i+1} de ${r.grupos.length}</span></h3>
+    <p class="help-text" style="margin:0 0 10px;">Deixe marcados só os que são <b>o mesmo produto</b>. A venda deles soma numa linha só.
+      O que ficar desmarcado é guardado como diferente. O cadastro não muda.</p>
+    <div style="flex:1 1 auto;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);">
+      ${linhas.map(l=>`<label class="cp-marcar">
+        <input type="checkbox" class="cp-rev-marca" data-chave="${escapeAttr(l.chave)}" ${marcadas.includes(l)?'checked':''} onchange="cpRevisarMarcar(this.dataset.chave, this.checked)">
+        <span style="flex:1 1 auto;min-width:0;"><b>${escapeHtml(l.nome)}</b>
+          <div class="cp-sub">${cpDetalheDaLinha(l)}${l.comprar>0?` · vou comprar ${fmtNum(l.comprar)}`:''}</div></span>
+        <span class="cp-sub" style="white-space:nowrap;">${fmtNum(l.total)} vendidos</span></label>`).join('')}
+    </div>
+    <div class="field" style="margin:12px 0 0;"><label>Nome que vai ficar</label>
+      <input type="text" id="cp-rev-nome" value="${escapeAttr(cpNomeSugerido(marcadas.length ? marcadas : linhas))}"></div>
+    <div class="modal-actions" style="flex-wrap:wrap;">
+      <button type="button" class="btn" data-rev="pular" style="margin-right:auto;" onclick="cpRevisarPular()">Pular</button>
+      <button type="button" class="btn" data-rev="esconder" onclick="cpRevisarEsconder()">🚫 Esconder todos</button>
+      <button type="button" class="btn" data-rev="diferentes" onclick="cpRevisarDiferentes()">Não são iguais</button>
+      <button type="button" class="btn btn-primary" data-rev="juntar" onclick="cpRevisarJuntar()" ${marcadas.length<2?'disabled':''}>Juntar ${marcadas.length>1?'os '+marcadas.length:''} ›</button>
+    </div></div>`;
+  const campo = m.querySelector('#cp-rev-nome');
+  campo.addEventListener('input', ()=>{ campo.dataset.mexido = '1'; });
+  campo.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); const b = m.querySelector('[data-rev="juntar"]'); if(!b.disabled) b.click(); } });
+}
+function cpRevisarMarcar(chave, sim){
+  const g = cpRevisao.grupos[cpRevisao.i];
+  g.marcadas = g.marcadas.filter(k=>k!==chave); if(sim) g.marcadas.push(chave);
+  const marcadas = cpRevisarLinhas().filter(l=>g.marcadas.includes(l.chave));
+  const b = document.querySelector('#cp-modal-revisar [data-rev="juntar"]');
+  b.disabled = marcadas.length < 2; b.textContent = `Juntar ${marcadas.length>1?'os '+marcadas.length:''} ›`;
+  const campo = document.getElementById('cp-rev-nome');
+  if(marcadas.length && !campo.dataset.mexido) campo.value = cpNomeSugerido(marcadas);
+}
+function cpRevisarSeguir(){ cpRevisao.i++; renderSugestaoCompra(); cpDesenharRevisar(); }
+function cpRevisarPular(){ cpRevisao.i++; cpDesenharRevisar(); }
+function cpRevisarDiferentes(){
+  const ls = cpRevisarLinhas();
+  ls.forEach((a,i)=>ls.slice(i+1).forEach(b=>cpGuardarNaoIguais(a, b)));
+  saveState(); cpRevisao.separados++; cpRevisarPular();
+}
+function cpRevisarJuntar(){
+  const g = cpRevisao.grupos[cpRevisao.i], ls = cpRevisarLinhas();
+  const sim = ls.filter(l=>g.marcadas.includes(l.chave)), nao = ls.filter(l=>!sim.includes(l));
+  if(sim.length < 2) return;
+  const nome = document.getElementById('cp-rev-nome').value.trim() || cpNomeSugerido(sim);
+  sim.forEach(a=>nao.forEach(b=>cpGuardarNaoIguais(a, b)));
+  const m = cpJuntar(sim.map(l=>l.chave), nome);
+  if(m) cpRenomearMescla(m.id, nome);
+  cpRevisao.juntados++;
+  /* os desmarcados ainda podem ser iguais ENTRE SI: pergunta logo em seguida */
+  if(nao.length > 1) cpRevisao.grupos.splice(cpRevisao.i+1, 0, { chaves: nao.map(l=>l.chave), marcadas: [] });
+  cpRevisarSeguir();
+}
+function cpRevisarEsconder(){
+  const ls = cpRevisarLinhas();
+  const fazer = ()=>{ ls.forEach(l=>cpEsconder(l.chave)); cpRevisao.escondidos += ls.length; cpRevisarSeguir(); };
+  const comQtd = ls.filter(l=>l.comprar > 0);
+  if(!comQtd.length){ fazer(); return; }
+  document.getElementById('cp-modal-revisar').remove();   /* a pergunta abre por cima */
+  confirmAction(`Esconder ${ls.length} itens?`,
+    `Com quantidade em "Vou comprar": ${comQtd.map(l=>l.nome).join(', ')}. Escondendo, essa quantidade é zerada.`,
+    fazer, 'Esconder', ()=>cpDesenharRevisar());
+}
+function cpDetalheDaLinha(l){
+  return `${escapeHtml(l.unidade)}${l.marca?' · '+escapeHtml(l.marca):''}`
+    + (l.mescla?` · <b>já é ${(l.mescla.chaves||[]).length} itens juntados</b>`:'')
+    + (l.livre?' · item novo':'') + (!l.editavel?' · <b>fora do cadastro</b>':'');
+}
 
 function cpAbrirJuntar(preMarcada){
   cpMarcados = preMarcada ? [preMarcada] : [];
+  cpJuntarBase = preMarcada || null;
   cpBuscaJuntar = '';
   const m = document.createElement('div');
   m.className = 'modal-overlay open';
@@ -59238,26 +59535,39 @@ function cpDesenharListaJuntar(){
   const caixa = document.getElementById('cp-juntar-lista');
   if(!caixa) return;
   const palavras = normalizarBusca(cpBuscaJuntar).split(/[\s#\-\/]+/).filter(Boolean);
-  const linhas = cpLinhas().filter(l=>{
-    if(!l.editavel) return false;
+  const todas = cpLinhas();
+  const linhas = todas.filter(l=>{
     if(!palavras.length) return true;
     const tudo = [l.nome, l.nomeOriginal, l.marca].concat(l.juntados||[]).map(normalizarBusca).join(' ');
     return palavras.every(p=>tudo.includes(p));
   });
-  caixa.innerHTML = linhas.length === 0
-    ? `<p class="help-text" style="padding:14px;margin:0;">Nenhum item casa com essa busca.</p>`
-    : linhas.map(l=>`
+  const linhaHtml = (l, alertas)=>`
         <label class="cp-marcar">
-          <input type="checkbox" ${cpMarcados.includes(l.chave)?'checked':''}
-            onchange="cpAlternarMarcado('${escapeAttr(l.chave)}', this.checked)">
+          <input type="checkbox" data-chave="${escapeAttr(l.chave)}" ${cpMarcados.includes(l.chave)?'checked':''}
+            onchange="cpAlternarMarcado(this.dataset.chave, this.checked)">
           <span style="flex:1 1 auto;min-width:0;">
             <b>${escapeHtml(l.nome)}</b>
-            <div class="cp-sub">${escapeHtml(l.unidade)}${l.marca?' · '+escapeHtml(l.marca):''}
-              ${l.mescla?` · <b>já é ${(l.mescla.chaves||[]).length} itens juntados</b>`:''}
-              ${l.livre?' · item novo':''}</div>
+            <div class="cp-sub">${cpDetalheDaLinha(l)}${alertas && alertas.length
+              ? ` · <span style="color:var(--warning);font-weight:600;">⚠️ ${escapeHtml(alertas.join(', '))}</span>` : ''}</div>
           </span>
           <span class="cp-sub" style="white-space:nowrap;">${fmtNum(l.total)} vendidos</span>
-        </label>`).join('');
+        </label>`;
+  const titulo = (txt, id)=>`<div class="cp-juntar-titulo" data-parte="${id}" style="padding:8px 13px;background:var(--bg-app);
+      border-bottom:1px solid var(--border);font-size:12px;font-weight:700;color:var(--ink-soft);">${txt}</div>`;
+  /* clicou no ⊕ de um item e ainda não procurou nada: os parecidos na frente */
+  const base = !palavras.length && cpJuntarBase ? todas.find(l=>l.chave===cpJuntarBase) : null;
+  if(base){
+    const par = cpParecidosDe(base.chave, todas);
+    const ja = new Set([base.chave].concat(par.map(x=>x.l.chave)));
+    caixa.innerHTML = titulo('Você clicou em', 'base') + linhaHtml(base)
+      + titulo(par.length ? `✨ Parecidos com ele (${par.length})` : 'Não achei nenhum parecido — procure acima', 'parecidos')
+      + par.map(x=>linhaHtml(x.l, x.alertas)).join('')
+      + titulo('Todos os outros', 'outros') + linhas.filter(l=>!ja.has(l.chave)).map(l=>linhaHtml(l)).join('');
+  }else{
+    caixa.innerHTML = linhas.length === 0
+      ? `<p class="help-text" style="padding:14px;margin:0;">Nenhum item casa com essa busca.</p>`
+      : linhas.map(l=>linhaHtml(l)).join('');
+  }
   cpAtualizarContaJuntar();
 }
 
@@ -60190,6 +60500,11 @@ function cpEstiloCss(){
     .cp-marcar:hover{ background:var(--bg-app); }
     .cp-marcar input{ flex:0 0 auto; width:17px; height:17px; cursor:pointer; }
     .cp-marcar b{ font-size:13.5px; }
+    .cp-modo-esconder tbody tr{ cursor:pointer; user-select:none; }
+    .cp-modo-esconder tbody td *{ pointer-events:none; }
+    .cp-modo-esconder tbody tr:hover td{ background:var(--bg-app); }
+    .cp-modo-esconder tr.cp-vai-sumir td{ opacity:.5; }
+    .cp-modo-esconder tr.cp-vai-sumir strong{ text-decoration:line-through; }
 
     /* ---- a caixa de procurar ---- */
     .cp-busca-caixa{ display:flex; gap:8px; align-items:center; margin-bottom:12px; }
@@ -74081,7 +74396,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '14/12/2026 17:35';
+const SISTEMA_VERSAO = '15/12/2026 14:37';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
