@@ -5489,6 +5489,11 @@ function ciData(txt, horaPadrao){
   let a, m, d, h = null, mi = 0, x;
   if((x = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))){ a = +x[1]; m = +x[2]; d = +x[3]; }
   else if((x = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))){ d = +x[1]; m = +x[2]; a = +x[3]; if(a < 100) a += 2000; }
+  /* "aprox. 24/12" — sem o ano: o deste ano; se já passou faz mais de 6 meses, o do ano que vem */
+  else if((x = s.match(/(?:^|[^\d\/])(\d{1,2})\/(\d{1,2})(?![\d\/])/)) && +x[1] >= 1 && +x[1] <= 31 && +x[2] >= 1 && +x[2] <= 12){
+    d = +x[1]; m = +x[2]; const hoje = new Date(); a = hoje.getFullYear();
+    if(new Date(a, m - 1, d) < new Date(hoje.getTime() - 183 * 864e5)) a++;
+  }
   else return '';
   const hh = s.replace(/^[^ T]+[ T]?/, '').match(/(\d{1,2})\s*(?:h|:)\s*(\d{2})?/i);
   if(hh){ h = +hh[1]; mi = hh[2] ? +hh[2] : 0; }
@@ -5498,14 +5503,34 @@ function ciData(txt, horaPadrao){
 }
 function ciOrc(c){ return c && c.orcamentoId ? (STATE.orcamentos || []).find(o=>o.id === c.orcamentoId) : null; }
 /* o que vem do Meta AI (JSON, com ou sem texto em volta) */
+/* 17/12/2026: "ele não puxou quando eu mandei pro sistema" — o Meta AI mandou UMA
+   cotação solta { ... } (sem [ ]) e com "itens": [ "..." ] dentro; o sistema pegava
+   essa lista de itens como se fossem as cotações e não trazia nada. Agora começa
+   pelo que aparece primeiro ({ ou [), aceita objeto solto e {"cotacoes":[...]}, e uma
+   lista só de textos não conta como lista de cotações. */
 function ciLerTexto(txt){
-  const s = String(txt || '');
-  const i = s.indexOf('['), f = s.lastIndexOf(']');
-  let dados = null;
-  if(i >= 0 && f > i){ try{ dados = JSON.parse(s.slice(i, f + 1)); }catch(e){ dados = null; } }
-  if(!dados){ const a = s.indexOf('{'), b = s.lastIndexOf('}'); if(a >= 0 && b > a){ try{ dados = JSON.parse('[' + s.slice(a, b + 1).replace(/}\s*,?\s*{/g, '},{') + ']'); }catch(e){ dados = null; } } }
-  if(!Array.isArray(dados)) return null;
-  return dados.filter(x=>x && typeof x === 'object');
+  const s = String(txt || '').replace(/```[a-z]*[ \t]*/gi, '');
+  const tentar = x=>{ try{ return JSON.parse(x); }catch(e){ return undefined; } };
+  const eObj = x=>x && typeof x === 'object' && !Array.isArray(x);
+  const virarLista = d=>{
+    if(Array.isArray(d)){ const o = d.filter(eObj); return o.length ? o : (d.length ? null : []); }
+    if(eObj(d)){
+      if(d.escola || d.link_instagram || d.link || d.link_da_cotacao || d.objeto) return [d];
+      const k = Object.keys(d).find(k=>Array.isArray(d[k]) && d[k].length && d[k].every(eObj));
+      return k ? d[k] : [d];
+    }
+    return null;
+  };
+  const i = s.indexOf('['), a = s.indexOf('{');
+  const ordem = a >= 0 && (i < 0 || a < i) ? [['{','}'],['[',']']] : [['[',']'],['{','}']];
+  for(const [ab, fe] of ordem){
+    const x = s.indexOf(ab), y = s.lastIndexOf(fe);
+    if(x >= 0 && y > x){ const l = virarLista(tentar(s.slice(x, y + 1))); if(l) return l; }
+  }
+  /* vários { } soltos um depois do outro */
+  const a2 = s.indexOf('{'), b2 = s.lastIndexOf('}');
+  if(a2 >= 0 && b2 > a2){ const l = virarLista(tentar('[' + s.slice(a2, b2 + 1).replace(/}\s*,?\s*{/g, '},{') + ']')); if(l) return l; }
+  return null;
 }
 /* uma linha (do JSON ou da planilha) → cotação */
 function ciDaLinha(r){
@@ -5533,7 +5558,7 @@ function ciDaLinha(r){
     itensLista: itensLista.slice(0, 60),
     observacao: pega('observacao','observacoes','obs','nota_da_ia'),
     endereco: pega('endereco_documento','endereco','endereco_da_escola'),
-    email: pega('email','e_mail','email_de_envio'),
+    email: pega('email','e_mail','email_de_envio','email_contato','email_de_contato','contato_email','email_da_escola','email_escola'),
     contatoNome: pega('contato_nome','contato','responsavel'),
     contatoTel: pega('contato_telefone','telefone','whatsapp'),
     link,
@@ -5606,10 +5631,10 @@ function ciAbrirColar(){
   m.className = 'modal-overlay open'; m.id = 'ci-modal-colar';
   m.innerHTML = `<div class="modal-box" style="max-width:min(640px,94vw);max-height:92vh;overflow-y:auto;">
       <h3 style="margin-top:0;">📥 Colar do Meta AI</h3>
-      <p class="help-text">Cole aqui a resposta do Meta AI (a lista entre <b>[</b> e <b>]</b> — pode colar com o texto em volta) ou escolha uma planilha Excel com as mesmas colunas.</p>
+      <p class="help-text">Cole aqui a resposta do Meta AI (pode colar com o texto em volta) ou <b>anexe o arquivo</b> que ele mandou — JSON, TXT ou planilha Excel. Também dá para arrastar o arquivo para dentro da caixa.</p>
       <textarea id="ci-colar-txt" style="width:100%;height:220px;font-family:var(--font-num,monospace);font-size:12.5px;padding:9px;border:1px solid var(--border);border-radius:8px;" placeholder='[ { "publicado": "2026-11-30", "escola": "...", ... } ]'></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
-        <label class="btn btn-sm" style="cursor:pointer;">📄 Escolher planilha<input type="file" id="ci-colar-arq" accept=".xlsx,.xls,.csv,.json,.txt" style="display:none;"></label>
+        <label class="btn btn-sm" style="cursor:pointer;" data-ci-anexar>📎 Anexar arquivo (JSON, TXT ou planilha)<input type="file" id="ci-colar-arq" accept=".json,.txt,.md,.xlsx,.xls,.csv,application/json,text/plain" style="display:none;"></label>
         <span class="help-text" id="ci-colar-msg" style="margin:0;"></span>
       </div>
       <div class="modal-actions">
@@ -5626,16 +5651,24 @@ function ciAbrirColar(){
     ciMostrarResumo(r);
   };
   m.querySelector('#ci-colar-ok').addEventListener('click', ()=>terminar(ciLerTexto(m.querySelector('#ci-colar-txt').value)));
-  m.querySelector('#ci-colar-arq').addEventListener('change', async ev=>{
-    const f = ev.target.files && ev.target.files[0]; if(!f) return;
+  /* 17/12/2026: "permita eu anexar arquivo aqui do json" — o botão diz anexar arquivo
+     e dá para soltar o arquivo em cima da caixa */
+  const lerArquivo = async f=>{
+    if(!f) return;
+    msg.textContent = 'Lendo ' + f.name + '…'; msg.style.color = '';
     try{
-      if(/\.(json|txt)$/i.test(f.name)){ terminar(ciLerTexto(await f.text())); return; }
+      if(/\.(json|txt|md)$/i.test(f.name) || /json|text/i.test(f.type || '')){ terminar(ciLerTexto(await f.text())); return; }
       if(typeof XLSX === 'undefined'){ msg.textContent = 'A leitura de planilha ainda não carregou. Tente de novo em alguns segundos (precisa de internet na primeira vez).'; return; }
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: false });
       const ws = wb.Sheets[wb.SheetNames[0]];
       terminar(XLSX.utils.sheet_to_json(ws, { defval: '', raw: false }));
     }catch(e){ msg.textContent = 'Não consegui ler esse arquivo.'; msg.style.color = 'var(--negative)'; }
-  });
+  };
+  m.querySelector('#ci-colar-arq').addEventListener('change', ev=>lerArquivo(ev.target.files && ev.target.files[0]));
+  const caixa = m.querySelector('#ci-colar-txt');
+  ['dragenter','dragover'].forEach(e=>caixa.addEventListener(e, ev=>{ ev.preventDefault(); caixa.style.outline = '2px dashed var(--primary,#0081a8)'; }));
+  ['dragleave','drop'].forEach(e=>caixa.addEventListener(e, ()=>{ caixa.style.outline = ''; }));
+  caixa.addEventListener('drop', ev=>{ const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]; if(f){ ev.preventDefault(); lerArquivo(f); } });
   setTimeout(()=>m.querySelector('#ci-colar-txt').focus(), 50);
 }
 function ciMostrarResumo(r){
@@ -60709,6 +60742,16 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
 
 const NOVIDADES = [
   {
+    id: '2026-12-17-b',
+    data: '2026-12-17',
+    titulo: 'Cotações Instagram: anexar o arquivo do Meta AI · cotação solta não se perde mais',
+    itens: [
+      'Em 📥 Colar do Meta AI, o botão 📎 Anexar arquivo aceita o arquivo JSON/TXT que o Meta AI mandar (ou planilha). Também dá para arrastar o arquivo para dentro da caixa.',
+      'Quando o Meta AI manda uma cotação só, sem os colchetes [ ], ela entra normalmente (antes não entrava nada).',
+      'O e-mail que vem como "email_contato" entra no cartão, e o prazo sem ano ("aprox. 24/12") vira 24/12 deste ano.'
+    ]
+  },
+  {
     id: '2026-12-17-a',
     data: '2026-12-17',
     titulo: 'Licitações: editar o custo nas que ganhamos · apagar só os preços sugeridos marcados',
@@ -74542,7 +74585,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '17/12/2026 18:30';
+const SISTEMA_VERSAO = '17/12/2026 20:10';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
