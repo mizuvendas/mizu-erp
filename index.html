@@ -24812,15 +24812,32 @@ function gerarPdfPropostaPublica(orcamento, cliente){
          Enxuto de propósito — bloco alto demais não cabe no pé da folha e
          pula sozinho pra uma página só dele, que foi o que ela viu. */
       /* Quando não cabe no pé da folha, o que vira a página é o
-         encerramento INTEIRO — as duas últimas declarações junto da data e
-         da assinatura. Assinatura sozinha numa folha em branco parece
-         documento montado errado; com texto em cima parece continuação. */
+         encerramento INTEIRO — a última declaração junto da data e da
+         assinatura. Assinatura sozinha numa folha em branco parece
+         documento montado errado; com texto em cima parece continuação.
+         16/12/2026: "estar cientes" saiu daqui e fica na primeira folha,
+         pra não sobrar um vão grande em branco. */
       .encerramento{ page-break-inside:avoid; break-inside:avoid; }
+      tr{ page-break-inside:avoid; break-inside:avoid; }
       .fecho{ margin-top:14px; }
       .assin{ text-align:center; margin-top:22px; }
       .assin .risco{ border-top:1px solid #000; width:300px; margin:0 auto 4px; }
       .data{ text-align:center; }
-      @media print{ body{ padding:8mm 12mm; } .topo img{ height:52px; } }
+      /* 16/12/2026 — faltou pouco pra caber em uma folha? Aperta só os
+         espaços (aperto1) e, se ainda não der, meio ponto na letra
+         (aperto2). Quem decide é o ajustarFolha(), antes de imprimir. */
+      body.aperto1, body.aperto2{ line-height:1.2; }
+      .aperto1 .secao, .aperto2 .secao{ margin:7px 0 4px; }
+      .aperto1 p.just, .aperto2 p.just{ margin:4px 0; }
+      .aperto1 .doc-titulo, .aperto2 .doc-titulo{ margin-top:7px; }
+      .aperto1 .doc-sub, .aperto2 .doc-sub{ margin-bottom:5px; }
+      .aperto1 .fecho, .aperto2 .fecho{ margin-top:9px; }
+      body.aperto2{ font-size:10.5pt; }
+      /* A margem é do BODY (com @page 0 o navegador não imprime data e
+         endereço no canto). Sem o "clone" ela só existia no começo e no fim
+         do documento, e a segunda folha saía colada no topo. */
+      @media print{ body{ padding:10mm 12mm; -webkit-box-decoration-break:clone; box-decoration-break:clone; }
+                    .topo img{ height:52px; } }
     </style></head>
     <body>
       <div class="topo">
@@ -24886,10 +24903,10 @@ function gerarPdfPropostaPublica(orcamento, cliente){
       dividendos e demais despesas necessárias para o fornecimento do objeto desta licitação, caso
       venhamos a ser declarados vencedores.</p>
 
-      <div class="encerramento">
       <p class="just">Declaramos estar cientes de todas as informações para elaboração da presente
       proposta e em pleno acordo com todos os termos estabelecidos no edital.</p>
 
+      <div class="encerramento">
       <p class="just"><b>Declaração:</b> declaramos que o produto ofertado é de boa qualidade e
       atende às especificações do edital, e que a entrega será feita respeitando o nele
       estabelecido.</p>
@@ -24901,7 +24918,26 @@ function gerarPdfPropostaPublica(orcamento, cliente){
           <div>CNPJ ${escapeHtml(DADOS_EMPRESA.cnpj)}</div></div>
       </div>
       </div>
-      <scr` + `ipt>window.onload = () => window.print();</scr` + `ipt>
+      <scr` + `ipt>
+      /* mede o texto na largura da folha A4; se passar por pouco de UMA folha, aperta */
+      function ajustarFolha(){
+        const b = document.body, mm = 96/25.4, antes = b.getAttribute('style') || '';
+        const logo = document.querySelector('.topo img');
+        b.style.width = '210mm'; b.style.padding = '10mm 12mm'; b.style.height = 'auto';
+        if(logo) logo.style.height = '52px';
+        const cabe = ()=> b.getBoundingClientRect().height <= 297*mm - 4;
+        let r = 'uma';
+        if(!cabe()){
+          b.classList.add('aperto1'); r = 'aperto1';
+          if(!cabe()){
+            b.classList.remove('aperto1'); b.classList.add('aperto2'); r = 'aperto2';
+            if(!cabe()){ b.classList.remove('aperto2'); r = 'varias'; }
+          }
+        }
+        b.setAttribute('style', antes); if(logo) logo.style.height = '';
+        return r;
+      }
+      window.onload = () => { try{ ajustarFolha(); }catch(e){} window.print(); };</scr` + `ipt>
     </body></html>
   `);
   janela.document.close();
@@ -41429,16 +41465,22 @@ function licPrecoTotal(it){
 function licCustoItem(it, l){
   if(l === undefined) l = licDonoDoItem(it);
   const qtd = Math.max(1, licNumDireto(it.qtd) || 1);
-  const produto = licNumDireto(it.custo) * qtd;
+  /* 17/12/2026: "opção de editar o custo nas que ganhamos". Depois de ganhar,
+     o que ela pagou de verdade (custoPago, por unidade) e o frete que pagou
+     (fretePago, total do item) entram no lugar do previsto. O previsto
+     (it.custo / fretes) fica guardado, sem mexer no histórico de preços. */
+  const temPago = it.custoPago != null && it.custoPago !== '';
+  const temFretePago = it.fretePago != null && it.fretePago !== '';
+  const produto = licNumDireto(temPago ? it.custoPago : it.custo) * qtd;
   /* acessórios saiu do formulário: um valor a menos pra ela preencher.
      Se algum item antigo ainda tiver, continua entrando na conta. */
   const acessorios = licNumDireto(it.acessorios);
-  const freteNos = licNumDireto(it.freteNos);
+  const freteNos = temFretePago ? licNumDireto(it.fretePago) : licNumDireto(it.freteNos);
   /* dois fretes por item, porque um item tem e o outro não: o que o
      distribuidor cobra pra trazer, e o que custa levar até o órgão.
      Se além deles houver um frete geral da entrega, a parte deste item
      entra também. */
-  const freteItemCliente = licNumDireto(it.freteCliente);
+  const freteItemCliente = temFretePago ? 0 : licNumDireto(it.freteCliente);
   const freteRateado = licFreteFinalDoItem(it, l);
   const freteCliente = freteItemCliente + freteRateado;
   const venda = licPrecoUnit(it) * qtd;
@@ -41449,7 +41491,7 @@ function licCustoItem(it, l){
   const total = produto + acessorios + freteNos + freteCliente + imposto + comissao;
   return { qtd, produto, acessorios, freteNos, freteCliente,
            freteItemCliente, freteRateado, imposto, comissao, total,
-           impostoPct, comissaoPct,
+           impostoPct, comissaoPct, real: temPago || temFretePago,
            lucro: venda - total,
            margem: venda>0 ? ((venda-total)/venda*100) : 0,
            /* custo que não depende do preço de venda — serve pra dizer o piso */
@@ -41463,6 +41505,54 @@ function licPisoItem(it, l){
   const resto = 1 - c.percentual;
   if(resto <= 0) return Infinity;
   return c.fixo / resto;
+}
+/* O custo que estava previsto, ignorando o que ela anotou como pago. */
+function licCustoPrevisto(it, l){
+  const c = Object.assign({}, it); delete c.custoPago; delete c.fretePago;
+  return licCustoItem(c, l === undefined ? licDonoDoItem(it) : l);
+}
+function licTemCustoReal(l){ return (l.itens || []).some(it=>licCustoItem(it, l).real); }
+function licEditarCustoAbrir(id){
+  const l = licAchar(id); if(!l) return;
+  const itens = licEhParcial(l) ? licItensGanhos(l) : (l.itens || []);
+  const velho = document.getElementById('lic-custo-real'); if(velho) velho.remove();
+  const num = v => v == null || v === '' ? '' : String(licNumDireto(v)).replace('.', ',');
+  const m = document.createElement('div');
+  m.id = 'lic-custo-real'; m.className = 'modal-overlay open';
+  m.innerHTML = `<div class="modal-box" style="width:min(820px,96vw);max-width:96vw;max-height:92vh;overflow-y:auto;">
+    <h3 style="margin-top:0;">✏️ Editar custo — o que paguei de verdade</h3>
+    <p class="help-text" style="margin-top:0;">Deixe em branco para usar o previsto. O lucro do cartão passa a usar o que você digitar aqui.</p>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th class="num">Qtd</th>
+      <th class="num">Previsto (un.)</th><th class="num">Paguei (un.)</th><th class="num">Frete que paguei (total)</th></tr></thead><tbody>
+      ${itens.map((it, i)=>{ const p = licCustoPrevisto(it, l);
+        return `<tr data-cr-id="${escapeAttr(String(it.id || i))}"><td>${String(Number(it.numero)||i+1).padStart(2,'0')}. ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,70))}</td>
+        <td class="num">${p.qtd}</td><td class="num">${escapeHtml(fmtMoney(licNumDireto(it.custo)))}</td>
+        <td class="num"><input type="text" inputmode="decimal" data-cr="pago" value="${escapeAttr(num(it.custoPago))}" placeholder="${escapeAttr(fmtMoney(licNumDireto(it.custo)))}" style="width:110px;text-align:right;"></td>
+        <td class="num"><input type="text" inputmode="decimal" data-cr="frete" value="${escapeAttr(num(it.fretePago))}" placeholder="${escapeAttr(fmtMoney(p.freteNos + p.freteItemCliente))}" style="width:110px;text-align:right;"></td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="modal-actions"><button type="button" class="btn" data-cr-sair>Cancelar</button><button type="button" class="btn btn-primary" data-cr-ok>Salvar</button></div></div>`;
+  document.body.appendChild(m);
+  m.addEventListener('click', ev=>{
+    if(ev.target === m || ev.target.closest('[data-cr-sair]')){ m.remove(); return; }
+    if(!ev.target.closest('[data-cr-ok]')) return;
+    const a = licAchar(id); if(!a){ m.remove(); return; }
+    let mudou = 0;
+    m.querySelectorAll('tr[data-cr-id]').forEach((tr, i)=>{
+      const it = (licEhParcial(a) ? licItensGanhos(a) : (a.itens || [])).find((x, k)=>String(x.id || k) === tr.dataset.crId) ; if(!it) return;
+      [['pago','custoPago'],['frete','fretePago']].forEach(([campo, chave])=>{
+        const v = tr.querySelector(`[data-cr="${campo}"]`).value.trim();
+        const antes = it[chave] == null ? '' : String(it[chave]);
+        if(v === ''){ if(antes !== ''){ delete it[chave]; mudou++; } }
+        else { const n = licNumDireto(v); if(String(n) !== antes){ it[chave] = n; mudou++; } }
+      });
+    });
+    m.remove();
+    if(!mudou){ showToast('Nada mudou.', 'info'); return; }
+    licRegistrar(a, '✏️ Custo pago anotado (lucro real atualizado).');
+    saveState(); renderPortalLicitacoes();
+    const t2 = licTotalLicitacao(a);
+    showToast(`Salvo. Lucro real: ${fmtMoney(t2.lucro)}.`, 'success');
+  });
 }
 function licTotalLicitacao(l){
   let venda=0, custo=0, teto=0;
@@ -46500,7 +46590,7 @@ function licCartaoProposta(l){
           return `<div class="lic-prazo">Encerra <b>${licDataHora(p.quando)}</b><br><span class="lic-cron ${p.classe}">${p.texto}</span></div>`;
         })() : ''}
         <div class="lic-valor">${fmtMoney(t.venda)}</div>
-        <div style="font-size:11.5px;color:var(--ink-faint);margin-top:-4px;">lucro ${fmtMoney(t.lucro)}</div>
+        <div style="font-size:11.5px;color:var(--ink-faint);margin-top:-4px;" data-lic-lucro>${licEtapaEhGanha(l.etapa) && licTemCustoReal(l) ? `<b style="color:${t.lucro>=0?'var(--positive)':'var(--negative)'};">lucro real ${fmtMoney(t.lucro)}</b>` : `lucro ${fmtMoney(t.lucro)}`}</div>
         ${l.etapa==='proposta' ? `<button class="btn btn-sm btn-primary" onclick="licMarcarEnviada('${l.id}')">✈ Já enviei — marcar como enviada</button>
             <button class="btn btn-sm" onclick="licAbrir('${l.id}','proposta')">Abrir proposta →</button>
             <button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','precificacao')">‹ Voltar</button>
@@ -46516,6 +46606,7 @@ function licCartaoProposta(l){
         ${l.etapa==='desistiu' ? `<button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','proposta')">↩ Voltar a participar</button>
             <button class="btn btn-sm" onclick="licApagarDeVez('${l.id}')">🗑 Apagar de vez</button>` : ''}
         ${licEtapaEhGanha(l.etapa) ? `<button class="btn btn-sm btn-primary" onclick="licAbrir('${l.id}','compra')">🛒 O que comprar →</button>
+            <button class="btn btn-sm" data-lic-editar-custo onclick="licEditarCustoAbrir('${l.id}')" title="Anotar quanto você pagou de verdade — o lucro passa a ser o real">✏️ Editar custo</button>
             ${l.etapa==='ganhou_parcial' ? `<button class="btn btn-sm" onclick="licResultado('${l.id}','ganhou_parcial')" title="Mudar quais itens ganhamos">✎ Corrigir o que ganhamos</button>` : ''}
             ${licNotaPendente(l)>0?`<div style="font-size:11.5px;color:var(--negative);text-align:right;">falta dado da nota em ${licNotaPendente(l)} ite${licNotaPendente(l)===1?'m':'ns'}</div>`:''}` : ''}
         ${l.etapa==='perdeu' ? `<button class="btn btn-sm" onclick="licAbrir('${l.id}','compra')">Ver o que aconteceu</button>
@@ -47674,6 +47765,38 @@ function licPgApagar(id, n){
   confirmAction('Apagar a pesquisa do item ' + n, 'Apagar os preços ganhos guardados deste item?', ()=>{
     const a = licAchar(id); delete a.precosGanhos[n]; saveState(); licAbaProc[id] = 'precos'; renderPortalLicitacoes(); }, 'Apagar');
 }
+/* 16/12/2026: marcar só os resultados que não atendem (sem Wi-Fi, só frio…)
+   e apagar os marcados; menor/média/maior se refazem com o que ficou.
+   Confere pelo conteúdo da linha, não pela posição: se outro computador mexeu
+   na lista enquanto a pergunta estava aberta, não apaga o resultado errado. */
+function licPgMarcar(el){
+  const bloco = el.closest('[data-pg-item]'); if(!bloco) return;
+  const todas = [...bloco.querySelectorAll('[data-pg-linha]')];
+  const geral = bloco.querySelector('[data-pg-todas]');
+  if(el === geral) todas.forEach(c=>{ c.checked = geral.checked; });
+  const q = todas.filter(c=>c.checked).length;
+  if(geral){ geral.checked = q > 0 && q === todas.length; geral.indeterminate = q > 0 && q < todas.length; }
+  todas.forEach(c=>c.closest('tr').classList.toggle('marcada', c.checked));
+  const b = bloco.querySelector('[data-pg-apagar]');
+  if(b){ b.disabled = !q; b.textContent = q ? `🗑 Apagar selecionados (${q})` : '🗑 Apagar selecionados'; }
+}
+function licPgApagarMarcados(id, n){
+  const l = licAchar(id), g = l && (l.precosGanhos || {})[n]; if(!g) return;
+  const bloco = document.querySelector(`#licitacoes-content [data-pg-item="${n}"]`); if(!bloco) return;
+  const linhas = [...bloco.querySelectorAll('[data-pg-linha]:checked')].map(c=>g.resultados[Number(c.dataset.pgLinha)]).filter(Boolean).map(r=>JSON.stringify(r));
+  if(!linhas.length){ showToast('Marque primeiro os resultados que quer apagar.', 'info'); return; }
+  const q = linhas.length, s = q === 1 ? '' : 's';
+  confirmAction(`Apagar ${q} resultado${s} do item ${n}`, q === g.resultados.length ? 'Você marcou todos. A pesquisa inteira deste item vai ser apagada.' : `Apagar ${q === 1 ? 'o resultado marcado' : 'os ' + q + ' resultados marcados'}? A média é refeita com o que ficar.`, ()=>{
+    const a = licAchar(id), p = a && (a.precosGanhos || {})[n]; if(!p) return;
+    const falta = linhas.slice(); let apagados = 0;
+    p.resultados = p.resultados.filter(r=>{ const i = falta.indexOf(JSON.stringify(r)); if(i < 0) return true; falta.splice(i, 1); apagados++; return false; });
+    if(!p.resultados.length) delete a.precosGanhos[n];
+    licRegistrar(a, `🗑 Preços ganhos (IA): ${apagados} resultado(s) apagado(s) do item ${n}.`);
+    saveState(); licAbaProc[id] = 'precos'; renderPortalLicitacoes();
+    const det = document.querySelector(`#licitacoes-content [data-pg-item="${n}"] .lic-pg-det`); if(det) det.open = true;
+    showToast(`${apagados} resultado${apagados === 1 ? '' : 's'} apagado${apagados === 1 ? '' : 's'}.`, 'success');
+  }, 'Apagar');
+}
 /* Da precificação: só a tabela de preços ganhos de UM item, pra olhar e
    fechar sem sair da tela (pesquisar/colar continua na aba da análise). */
 function licPgAbrirItem(id, n){
@@ -47711,11 +47834,12 @@ function licPgHtml(l, lista, soVer){
         ${!g ? '<div class="lic-pg-res vazio">Ainda sem pesquisa.</div>' : `<div class="lic-pg-res">
           ${r ? `<b>Ganho em Goiás (12 meses): ${r.n} resultado${r.n === 1 ? '' : 's'}</b> — menor <b>${escapeHtml(fmtMoney(r.min))}</b> · média <b class="lic-pg-media">${escapeHtml(fmtMoney(r.media))}</b> · maior <b>${escapeHtml(fmtMoney(r.max))}</b>${x.teto > 0 ? ` <small>(nosso teto por unidade: ${escapeHtml(fmtMoney(x.teto / x.qtd))})</small>` : ''}` : '<b>A IA não achou resultado de Goiás nos 12 meses.</b>'}
           <small> · pesquisado em ${escapeHtml(assinadoDataCurta ? assinadoDataCurta(g.em) : '')}${foraN ? ` · ${foraN} separado${foraN === 1 ? '' : 's'} (fora de Goiás / do prazo / não é dispensa)` : ''}</small>
-          ${res.length ? `<details class="lic-pg-det"${soVer ? ' open' : ''}><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr><th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
-            ${res.map(z=>`<tr class="${z.fora ? 'fora' : ''}"><td>${escapeHtml(z.orgao)}${z.modalidade || z.numero ? `<small>${escapeHtml([z.modalidade, z.numero].filter(Boolean).join(' '))}</small>` : ''}</td><td>${escapeHtml(z.cidade)}${z.uf && z.uf !== 'GO' ? ' / ' + escapeHtml(z.uf) : ''}</td><td style="white-space:nowrap;">${escapeHtml(licPgData(z.data) ? licPgData(z.data).toLocaleDateString('pt-BR') : z.data)}</td>
+          ${res.length ? `<details class="lic-pg-det"${soVer ? ' open' : ''}><summary>▸ ver os ${res.length}</summary><table class="lic-pg-tab"><thead><tr>${soVer ? '' : '<th class="mk"><input type="checkbox" data-pg-todas title="Marcar todos" aria-label="Marcar todos" onchange="licPgMarcar(this)"></th>'}<th>Órgão</th><th>Cidade</th><th>Data</th><th>Item ganho</th><th>Marca</th><th style="text-align:right;">Valor unit.</th><th>Vencedor</th><th></th></tr></thead><tbody>
+            ${res.map((z, zi)=>`<tr class="${z.fora ? 'fora' : ''}">${soVer ? '' : `<td class="mk"><input type="checkbox" data-pg-linha="${zi}" title="Marcar para apagar" aria-label="Marcar ${escapeAttr(z.orgao)} para apagar" onchange="licPgMarcar(this)"></td>`}<td>${escapeHtml(z.orgao)}${z.modalidade || z.numero ? `<small>${escapeHtml([z.modalidade, z.numero].filter(Boolean).join(' '))}</small>` : ''}</td><td>${escapeHtml(z.cidade)}${z.uf && z.uf !== 'GO' ? ' / ' + escapeHtml(z.uf) : ''}</td><td style="white-space:nowrap;">${escapeHtml(licPgData(z.data) ? licPgData(z.data).toLocaleDateString('pt-BR') : z.data)}</td>
               <td>${escapeHtml(z.descricao)}${z.fora ? `<small class="lic-pg-fora">não conta: ${escapeHtml(z.fora)}</small>` : ''}</td><td>${escapeHtml(z.marca)}</td><td style="text-align:right;white-space:nowrap;">${z.valor > 0 ? escapeHtml(fmtMoney(z.valor)) : '—'}</td><td>${escapeHtml(z.vencedor)}</td>
               <td>${z.link ? `<a href="${escapeAttr(z.link)}" target="_blank" rel="noopener">🔗</a>` : ''}</td></tr>`).join('')}
-          </tbody></table>${soVer ? '' : `<button type="button" class="btn btn-sm" style="margin-top:6px;" onclick="licPgApagar('${l.id}',${x.n})">🗑 Apagar esta pesquisa</button>`}</details>` : ''}
+          </tbody></table>${soVer ? '' : `<div class="lic-pg-bts" style="margin-top:6px;"><button type="button" class="btn btn-sm" data-pg-apagar disabled onclick="licPgApagarMarcados('${l.id}',${x.n})">🗑 Apagar selecionados</button>
+            <button type="button" class="btn btn-sm" onclick="licPgApagar('${l.id}',${x.n})">🗑 Apagar esta pesquisa</button></div>`}</details>` : ''}
         </div>`}
       </div>`; }).join('')}</div>
     <style>
@@ -47736,6 +47860,9 @@ function licPgHtml(l, lista, soVer){
       .lic-pg-tab td small{display:block;color:var(--ink-faint);}
       .lic-pg-tab tr.fora td{color:var(--ink-faint);text-decoration:line-through;}
       .lic-pg-tab tr.fora td small.lic-pg-fora{text-decoration:none;color:#C4483D;}
+      .lic-pg-tab .mk{width:26px;text-align:center;}
+      .lic-pg-tab .mk input{width:16px;height:16px;margin:0;padding:0;cursor:pointer;}
+      .lic-pg-tab tr.marcada td{background:rgba(196,72,61,.10);}
       .lic-pg-selo{color:#2E7D5B;font-weight:700;}
       @media (max-width:700px){.lic-pg-cab{flex-wrap:wrap;}.lic-pg-res{margin-left:0;}.lic-pg-tab{display:block;overflow-x:auto;}}
     </style>`;
@@ -48831,6 +48958,13 @@ function licExtrairJson(bruto){
   /* conserto 4 (10/12/2026): sinal de polegada no meio do texto — 10" (254 mm), 1/2" (13 mm), 5" / 125.
      Número seguido de " que NÃO fecha o texto (depois dele não vem , } ] : nem quebra de linha) */
   c = c.replace(/(\d)"(?=[ \t]*[^\s,}\]:])/g, '$1\\"');
+  dado = tentar(c);
+  if(dado) return { dado, consertado:true };
+  /* conserto 5 (16/12/2026): polegada com fração de um caractere só (½" Composição, ½"") e
+     polegada seguida de vírgula no meio da frase (rosca de 1/2", composição em...).
+     Vírgula de verdade do JSON nunca vem seguida de palavra solta. */
+  c = c.replace(/([½¼¾⅛⅜⅝⅞])"(?=[ \t]*[^\s,}\]:])/g, '$1\\"')
+       .replace(/([\d½¼¾⅛⅜⅝⅞])"(?=,[ \t]*(?!(?:true|false|null)\b)[A-Za-zÀ-ÿ(])/g, '$1\\"');
   dado = tentar(c);
   if(dado) return { dado, consertado:true };
 
@@ -52329,12 +52463,13 @@ function licTelaCompra(l){
       ${l.resultadoObs?`<div style="margin-top:6px;font-size:12.5px;">“${escapeHtml(l.resultadoObs)}”</div>`:''}
     </div>`:''}
     <div class="card">
-      <h3 style="margin-top:0;">O que comprar${parcial?' (só os itens ganhos)':''}</h3>
+      <div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;"><h3 style="margin:0;">O que comprar${parcial?' (só os itens ganhos)':''}</h3>
+        <button type="button" class="btn btn-sm" onclick="licEditarCustoAbrir('${l.id}')">✏️ Editar custo</button></div>
       <p class="help-text">Os fornecedores que você anotou na precificação.</p>
       <div class="table-wrap">
         <table class="data-table">
           <thead><tr><th>Item</th><th>Marca</th><th style="text-align:right;">Qtd</th>
-            <th style="text-align:right;">Custo previsto</th><th style="text-align:right;">Vendemos por</th>
+            <th style="text-align:right;">Custo</th><th style="text-align:right;">Vendemos por</th>
             <th>Onde comprar</th></tr></thead>
           <tbody>
             ${itensCompra.map((it,i)=>{
@@ -52343,7 +52478,7 @@ function licTelaCompra(l){
                 <td>${String(Number(it.numero)||i+1).padStart(2,'0')}. ${escapeHtml(it.descricaoProposta||it.descricao||'')}</td>
                 <td>${escapeHtml(it.marca||'—')}</td>
                 <td style="text-align:right;">${c.qtd}</td>
-                <td style="text-align:right;font-family:var(--font-num);">${fmtMoney(c.fixo)}</td>
+                <td style="text-align:right;font-family:var(--font-num);">${fmtMoney(c.fixo)}${c.real ? `<small style="display:block;color:var(--ink-faint);">pago · previsto ${fmtMoney(licCustoPrevisto(it).fixo)}</small>` : '<small style="display:block;color:var(--ink-faint);">previsto</small>'}</td>
                 <td style="text-align:right;font-family:var(--font-num);">${fmtMoney(licPrecoTotal(it))}</td>
                 <td style="font-size:12px;">${escapeHtml(it.contatoFornecedor||it.obsCompra||'—')}
                   ${it.linkFornecedor?`<br><a href="${escapeAttr(it.linkFornecedor)}" target="_blank" rel="noopener" style="color:var(--primary);">🔗 abrir</a>`:''}</td>
@@ -52353,7 +52488,7 @@ function licTelaCompra(l){
         </table>
       </div>
       <div class="lic-res ok" style="margin-top:12px;">
-        Lucro previsto ${parcial?'nos itens que ganhamos':'nesta licitação'}: <b>${fmtMoney(lucroCompra)}</b>${vendaCompra>0?` (${margemCompra.toFixed(1)}%)`:''}.
+        Lucro ${itensCompra.some(it=>licCustoItem(it, l).real)?'real':'previsto'} ${parcial?'nos itens que ganhamos':'nesta licitação'}: <b>${fmtMoney(lucroCompra)}</b>${vendaCompra>0?` (${margemCompra.toFixed(1)}%)`:''}.
         ${l.valorResultado?` ${parcial?'Ganho de':'Homologado em'} ${fmtMoney(l.valorResultado)}.`:''}
       </div>
     </div>
@@ -60573,6 +60708,17 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-17-a',
+    data: '2026-12-17',
+    titulo: 'Licitações: editar o custo nas que ganhamos · apagar só os preços sugeridos marcados',
+    itens: [
+      'Nas licitações que ganhamos, o botão ✏️ Editar custo anota quanto você pagou de verdade em cada item (e o frete). O cartão passa a mostrar o lucro real; o previsto continua guardado e aparece ao lado em "O que comprar".',
+      'Em 💰 Preços sugeridos IA, cada resultado tem uma caixinha: marque os que não atendem (sem Wi-Fi, só frio…) e clique em 🗑 Apagar selecionados. A média é refeita com o que ficou.',
+      'Colar o JSON da IA não quebra mais quando a descrição tem medida em polegadas (10").',
+      'Proposta de preços em PDF: as folhas não ficam mais com espaço em branco no meio.'
+    ]
+  },
   {
     id: '2026-11-24-e',
     data: '2026-11-24',
@@ -74396,7 +74542,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '15/12/2026 14:37';
+const SISTEMA_VERSAO = '17/12/2026 18:30';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
