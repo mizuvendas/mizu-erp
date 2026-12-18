@@ -7,6 +7,13 @@ name: Precos PNCP Goias
 on:
   schedule:
     - cron: "17 * * * *"
+  # o agendamento do GitHub demora a "pegar" num robô novo: publicar uma
+  # mudança no robô já faz ele rodar na hora
+  push:
+    branches: [main]
+    paths:
+      - "ferramentas/precos_pncp.py"
+      - ".github/workflows/precos-pncp.yml"
   workflow_dispatch:
 
 permissions:
