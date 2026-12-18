@@ -47256,7 +47256,7 @@ let licProdutoAberto = null;
 const PRC_BASE = 'https://raw.githubusercontent.com/mizuvendas/mizu-erp/precos-dados/precos/';
 const PRC_MOD = { 8:'Dispensa', 6:'Pregão eletrônico', 7:'Pregão presencial' };
 const PRC = { indice:null, arquivos:{}, carregando:false, erro:'', semBase:false, feitos:0, total:0,
-  q:'', mod:'todas', meses:12, ordem:'data', limite:300 };
+  q:'', mod:'todas', meses:12, ordem:'parecido', limite:300, ultimos:[] };
 
 /* "higiênico papel" acha o mesmo que "papel higiênico": cada palavra é
    procurada sozinha, sem acento, sem maiúscula, e singular e plural viram
@@ -47324,7 +47324,7 @@ async function prcCarregar(){
   }catch(e){
     if(!PRC.semBase) PRC.erro = 'Não consegui baixar a base de preços (' + ((e && e.message) || e) + '). Confira a internet e tente de novo.';
   }
-  PRC.carregando = false; prcPintarStatus(); prcBuscar();
+  PRC.carregando = false; PRC.lidoEm = Date.now(); prcPintarStatus(); prcBuscar();
 }
 function prcStatusHtml(){
   if(PRC.semBase) return '⏳ A base ainda está sendo montada pelo robô. A primeira parte chega em até 1 hora — depois é só abrir esta aba de novo.';
@@ -47353,14 +47353,22 @@ function prcAchar(){
     if(PRC.mod === 'dispensa' && mod !== 8) return;
     if(PRC.mod === 'pregao' && mod === 8) return;
     if(corte && (l.dr || l.c[8] || '') < corte) return;
-    for(const w of t.pos) if(l.h.indexOf(' ' + w) < 0) return;
+    let longe = 0;
+    for(const w of t.pos){ const i = l.h.indexOf(' ' + w); if(i < 0) return; if(i > longe) longe = i; }
     for(const w of t.neg) if(l.h.indexOf(' ' + w) >= 0) return;
+    /* 18/12/2026: "papel higiênico" trazia CARNE BOVINA no topo — o texto
+       enorme dela tem "papel" (embalagem) e "higiênicas" lá no meio. O que
+       tem as palavras logo no começo da descrição é o que ela procura. */
+    l.longe = longe;
     achados.push(l);
   }));
   const v = l=>Number(l.vh) || 0;
-  if(PRC.ordem === 'menor') achados.sort((a,b)=>v(a) - v(b));
-  else if(PRC.ordem === 'maior') achados.sort((a,b)=>v(b) - v(a));
-  else achados.sort((a,b)=>String(b.dr || b.c[8]).localeCompare(String(a.dr || a.c[8])));
+  const data = (a,b)=>String(b.dr || b.c[8]).localeCompare(String(a.dr || a.c[8]));
+  const faixa = l=>l.longe <= 40 ? 0 : l.longe <= 120 ? 1 : 2;
+  if(PRC.ordem === 'menor') achados.sort((a,b)=>faixa(a) - faixa(b) || v(a) - v(b));
+  else if(PRC.ordem === 'maior') achados.sort((a,b)=>faixa(a) - faixa(b) || v(b) - v(a));
+  else if(PRC.ordem === 'data') achados.sort(data);
+  else achados.sort((a,b)=>faixa(a) - faixa(b) || data(a,b));
   return achados;
 }
 function prcBuscar(){
@@ -47381,21 +47389,24 @@ function prcBuscar(){
   const desc = com.filter(l=>Number(l.ve) > 0).map(l=>1 - Number(l.vh) / Number(l.ve));
   const descMed = desc.length ? desc.reduce((s,x)=>s+x,0) / desc.length : null;
   const unidades = [...new Set(achados.map(l=>String(l.un||'').toUpperCase().trim()).filter(Boolean))];
-  const linha = l=>{
+  PRC.ultimos = achados;
+  const linha = (l, i)=>{
     const c = l.c;
     const link = `https://pncp.gov.br/app/editais/${c[0]}/${c[6]}/${c[7]}`;
     return `<tr>
-      <td>${l.dr ? fmtDate(l.dr) : '—'}</td>
-      <td>${c[8] ? fmtDate(c[8]) : '—'}</td>
-      <td><div>${escapeHtml(c[1]||'')}</div><div class="prc-mini">${escapeHtml(prcDoc(c[0]))}</div></td>
-      <td>${escapeHtml(c[2]||'')}/${escapeHtml(c[3]||'')}</td>
-      <td>${escapeHtml(PRC_MOD[c[4]] || '—')}<div class="prc-mini">nº ${escapeHtml(String(c[5]||'—'))}/${escapeHtml(String(c[6]||''))} · item ${escapeHtml(String(l.num||''))}</div></td>
-      <td class="prc-desc">${escapeHtml(l.d)}</td>
-      <td style="text-align:right;white-space:nowrap;">${fmtNum(Number(l.qtd)||0)} ${escapeHtml(l.un||'')}</td>
-      <td style="text-align:right;white-space:nowrap;">${Number(l.ve) > 0 ? fmtMoney(Number(l.ve)) : '—'}</td>
-      <td style="text-align:right;white-space:nowrap;font-weight:700;">${Number(l.vh) > 0 ? fmtMoney(Number(l.vh)) : '—'}</td>
-      <td><div>${escapeHtml(l.fn||'—')}</div><div class="prc-mini">${escapeHtml(prcDoc(l.fc))}${l.fp ? ' · ' + escapeHtml(l.fp) : ''}</div></td>
-      <td><a href="${escapeAttr(link)}" target="_blank" rel="noopener" title="Abrir no PNCP">🔗 PNCP</a></td>
+      <td class="prc-data">${l.dr ? fmtDate(l.dr) : '—'}</td>
+      <td class="prc-org"><div>${escapeHtml(c[1]||'')}</div>
+        <div class="prc-mini">${escapeHtml(c[2]||'')}/${escapeHtml(c[3]||'')} · ${escapeHtml(prcDoc(c[0]))}</div></td>
+      <td class="prc-compra">${escapeHtml(PRC_MOD[c[4]] || '—')}
+        <div class="prc-mini">nº ${escapeHtml(String(c[5]||'—'))}/${escapeHtml(String(c[6]||''))} · item ${escapeHtml(String(l.num||''))}</div>
+        <a class="prc-mini" href="${escapeAttr(link)}" target="_blank" rel="noopener" title="Abrir no PNCP">🔗 abrir no PNCP</a></td>
+      <td class="prc-desc">${l.d.length > 230
+        ? `${escapeHtml(l.d.slice(0, 220))}… <a href="#" class="prc-mini" onclick="prcVerTudo(this, ${i}); return false;">ver tudo</a>`
+        : escapeHtml(l.d)}</td>
+      <td class="prc-num">${fmtNum(Number(l.qtd)||0)}<div class="prc-mini">${escapeHtml(l.un||'')}</div></td>
+      <td class="prc-num">${Number(l.ve) > 0 ? fmtMoney(Number(l.ve)) : '—'}</td>
+      <td class="prc-num" style="font-weight:700;">${Number(l.vh) > 0 ? fmtMoney(Number(l.vh)) : '—'}</td>
+      <td class="prc-forn"><div>${escapeHtml(l.fn||'—')}</div><div class="prc-mini">${escapeHtml(prcDoc(l.fc))}${l.fp ? ' · ' + escapeHtml(l.fp) : ''}</div></td>
     </tr>`;
   };
   box.innerHTML = `
@@ -47409,9 +47420,9 @@ function prcBuscar(){
       <div class="table-wrap">
         <table class="data-table prc-tab">
           <thead><tr>
-            <th>Ganho em</th><th>Publicado em</th><th>Órgão</th><th>Cidade</th><th>Modalidade</th>
-            <th>Descrição do item</th><th style="text-align:right;">Qtd</th><th style="text-align:right;">Estimado (un.)</th>
-            <th style="text-align:right;">Ganho (un.)</th><th>Empresa que ganhou</th><th></th>
+            <th>Ganho em</th><th>Órgão</th><th>Compra</th>
+            <th>Descrição do item</th><th class="prc-num">Qtd</th><th class="prc-num">Estimado (un.)</th>
+            <th class="prc-num">Ganho (un.)</th><th>Empresa que ganhou</th>
           </tr></thead>
           <tbody>${achados.slice(0, PRC.limite).map(linha).join('')}</tbody>
         </table>
@@ -47421,15 +47432,41 @@ function prcBuscar(){
         <button class="btn btn-sm" onclick="PRC.limite += 300; prcBuscar();">Mostrar mais</button></div>` : ''}
     </div>`;
 }
+/* descrição longa abre inteira só quando ela pede — senão uma linha só
+   (a carne bovina de 2 mil letras) ocupava a tela toda */
+function prcVerTudo(a, i){
+  const l = PRC.ultimos[i];
+  if(l && a && a.parentNode) a.parentNode.textContent = l.d;
+}
 function licPainelPrecos(){
-  if(!PRC.indice && !PRC.carregando && !PRC.erro && !PRC.semBase) setTimeout(prcCarregar, 0);
+  /* 18/12/2026: ela abriu a aba antes da 1ª rodada do robô e a tela ficou
+     presa em "sendo montada" até o F5. Agora, ao abrir a aba, tenta de novo
+     se ainda não tinha base (ou deu erro) e busca os blocos novos do robô
+     se a última leitura tem mais de 30 minutos. */
+  const velha = !PRC.lidoEm || (Date.now() - PRC.lidoEm) > 30*60000;
+  if(!PRC.carregando && (!PRC.indice || PRC.semBase || PRC.erro || velha)) setTimeout(prcCarregar, 0);
   setTimeout(prcBuscar, 0);
   const op = (v, rot, atual)=>`<option value="${v}" ${String(atual)===String(v)?'selected':''}>${rot}</option>`;
   return `
     <style>
-      .prc-tab td{ vertical-align:top; font-size:12.5px; }
-      .prc-tab .prc-desc{ min-width:260px; max-width:460px; white-space:normal; }
-      .prc-mini{ font-size:11.5px; color:var(--ink-soft); }
+      /* 18/12/2026: "tive que tirar muito zoom pra ver a tela toda — reduz
+         pra caber e eu não ter que ficar rolando pra direita". Cidade e
+         CNPJ foram pra baixo do órgão, o link pra baixo da modalidade, e
+         toda coluna quebra a linha em vez de esticar. */
+      .prc-tab{ table-layout:fixed; width:100%; }
+      .prc-tab th, .prc-tab td{ padding:6px 7px; font-size:12px; white-space:normal !important; overflow-wrap:anywhere; vertical-align:top; }
+      .prc-tab th:nth-child(1){ width:84px; }
+      .prc-tab td.prc-data{ white-space:nowrap !important; overflow-wrap:normal; }
+      .prc-tab th:nth-child(2){ width:17%; }
+      .prc-tab th:nth-child(3){ width:118px; }
+      .prc-tab th:nth-child(4){ width:auto; }
+      .prc-tab th:nth-child(5){ width:62px; }
+      .prc-tab th:nth-child(6), .prc-tab th:nth-child(7){ width:92px; }
+      .prc-tab th:nth-child(8){ width:15%; }
+      .prc-tab .prc-num{ text-align:right; }
+      .prc-tab .prc-desc{ line-height:1.35; }
+      .prc-mini{ font-size:11px; color:var(--ink-soft); }
+      .prc-tab a.prc-mini{ display:inline-block; margin-top:2px; color:var(--primary); }
       .prc-resumo{ display:flex; flex-direction:column; gap:4px; font-size:14px; }
       .prc-barra{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
       .prc-barra input, .prc-barra select{ padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; font-size:14px; }
@@ -47451,7 +47488,7 @@ function licPainelPrecos(){
           ${op(12,'Últimos 12 meses',PRC.meses)}${op(6,'Últimos 6 meses',PRC.meses)}${op(3,'Últimos 3 meses',PRC.meses)}${op(1,'Último mês',PRC.meses)}
         </select>
         <select id="prc-ordem" onchange="PRC.ordem=this.value; prcBuscar();">
-          ${op('data','Mais recentes primeiro',PRC.ordem)}${op('menor','Menor preço primeiro',PRC.ordem)}${op('maior','Maior preço primeiro',PRC.ordem)}
+          ${op('parecido','Mais parecidos primeiro',PRC.ordem)}${op('data','Mais recentes primeiro',PRC.ordem)}${op('menor','Menor preço primeiro',PRC.ordem)}${op('maior','Maior preço primeiro',PRC.ordem)}
         </select>
       </div>
       <div id="prc-status" class="help-text" style="margin:8px 0 0;">${prcStatusHtml()}</div>
@@ -61053,6 +61090,18 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-18-e',
+    data: '2026-12-18',
+    titulo: 'Preços ganhos: tabela cabe na tela',
+    itens: [
+      'A tabela cabe inteira na tela, sem rolar para a direita: cidade e CNPJ ficaram embaixo do órgão e o link do PNCP embaixo da modalidade.',
+      'Saiu a coluna Publicado em; ficou só Ganho em.',
+      'Descrição muito comprida aparece cortada, com o botão ver tudo.',
+      'Os itens mais parecidos com o que você digitou aparecem primeiro.',
+      'Se a aba foi aberta antes da base chegar, é só trocar de aba e voltar: não precisa mais apertar F5.'
+    ]
+  },
   {
     id: '2026-12-18-d',
     data: '2026-12-18',
@@ -74934,7 +74983,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '18/12/2026 12:50';
+const SISTEMA_VERSAO = '18/12/2026 15:00';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
