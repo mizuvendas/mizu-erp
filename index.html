@@ -25089,7 +25089,9 @@ function gerarPdfOrcamento(id){
     /* 18/12/2026: "sempre que gerar o PDF do orçamento mostre sempre o
        tipo de pagamento". Orçamento antigo sem nada salvo: o mesmo padrão
        do resto do sistema (boleto se tem pagador, senão à vista). */
-    linhaSeTiver('Forma de pagamento', textoPagamentoOrcamento(orcamento))
+    /* 18/12/2026 (tarde): "nos orçamentos das escolas não precisa mostrar a
+       forma de pagamento" — só no de cliente particular. */
+    ehEscola ? '' : linhaSeTiver('Forma de pagamento', textoPagamentoOrcamento(orcamento))
   ].filter(Boolean).join('');
 
   const janela = window.open('', '_blank');
@@ -47258,6 +47260,66 @@ const PRC_MOD = { 8:'Dispensa', 6:'Pregão eletrônico', 7:'Pregão presencial' 
 const PRC = { indice:null, arquivos:{}, carregando:false, erro:'', semBase:false, feitos:0, total:0,
   q:'', mod:'todas', meses:12, ordem:'parecido', limite:300, ultimos:[] };
 
+/* 18/12/2026 — MARCA. "a marca é importante pra nós". O PNCP não tem marca;
+   a Pesquisa de Preços do Compras.gov.br tem. Ela bloqueia o navegador, então
+   o robô (ferramentas/marcas_compras.py) varre sozinho todos os tipos de
+   produto do catálogo e guarda os que tiveram compra em Goiás, um arquivo por
+   tipo. Aqui só baixamos os tipos cujo nome bate com o que ela digitou. Se a
+   mesma compra está no PNCP (mesmo CNPJ vencedor, mesmo preço, mesmo dia), a
+   marca entra na linha do PNCP; senão vira uma linha a mais. */
+const PRC_MARCAS = 'https://raw.githubusercontent.com/mizuvendas/mizu-erp/precos-dados/marcas/';
+const PRCM = { indice:null, nomes:[], tipos:{}, baixando:{}, erro:false, lidoEm:0 };
+async function prcmIndice(){
+  if(PRCM.indice && Date.now() - PRCM.lidoEm < 30*60000) return PRCM.indice;
+  if(PRCM.erro && Date.now() - PRCM.lidoEm < 5*60000) return PRCM.indice;
+  PRCM.lidoEm = Date.now();
+  try{
+    const r = await fetch(PRC_MARCAS + 'indice.json?t=' + Date.now());
+    if(!r.ok) throw new Error(r.status);
+    PRCM.indice = await r.json(); PRCM.lidoEm = Date.now(); PRCM.erro = false;
+    PRCM.nomes = Object.entries(PRCM.indice.pdms || {}).map(([cod, v])=>({ cod, nome:v[0], n:v[1], h:' ' + prcPalavras(v[0]).join(' ') + ' ' }));
+  }catch(e){ PRCM.erro = true; }
+  return PRCM.indice;
+}
+/* tipos de produto cujo NOME tem alguma das palavras digitadas (no máx. 40,
+   os que têm mais compras primeiro) */
+function prcmTiposPara(t){
+  return PRCM.nomes.filter(p=>t.pos.some(w=>p.h.indexOf(' ' + w) >= 0))
+    .sort((a,b)=>{
+      const ta = t.pos.filter(w=>a.h.indexOf(' ' + w) >= 0).length, tb = t.pos.filter(w=>b.h.indexOf(' ' + w) >= 0).length;
+      return tb - ta || b.n - a.n;
+    }).slice(0, 40);
+}
+async function prcmPreparar(q){
+  const t = prcTermos(q);
+  if(!t.pos.length) return;
+  await prcmIndice();
+  if(!PRCM.indice) return;
+  const ver = PRCM.indice.atualizadoEm || '';
+  const faltam = prcmTiposPara(t).filter(p=>{ const x = PRCM.tipos[p.cod]; return (!x || x.ver !== ver) && !PRCM.baixando[p.cod]; });
+  if(!faltam.length) return;
+  await Promise.all(faltam.map(async p=>{
+    PRCM.baixando[p.cod] = true;
+    try{
+      const r = await fetch(PRC_MARCAS + 'pdm/' + p.cod + '.json?v=' + encodeURIComponent(ver));
+      if(r.ok){
+        const j = await r.json();
+        PRCM.tipos[p.cod] = { ver, nome:j.nome || p.nome, linhas:(j.itens || []).map(x=>({
+          cg:true, pdm:p.cod, dr:x[0] || '', cid:x[1] || '', org:x[2] || '', uasg:x[3] || '', modCg:Number(x[4]),
+          idc:String(x[5] || ''), num:x[6], d:x[7] || '', qtd:x[8], un:x[9] || '', vh:x[10], m:x[11] || '',
+          fc:x[12] || '', fn:x[13] || '', pn:x[14] || '', ve:0,
+          h:' ' + prcPalavras((j.nome || '') + ' ' + (x[7] || '') + ' ' + (x[11] || '')).join(' ') + ' '
+        })) };
+      }else PRCM.tipos[p.cod] = { ver, nome:p.nome, linhas:[] };
+    }catch(e){ PRCM.tipos[p.cod] = { ver, nome:p.nome, linhas:[] }; }
+    delete PRCM.baixando[p.cod];
+  }));
+  if(PRC.q === q) prcBuscar();
+}
+function prcmChave(cnpj, preco, data){
+  return String(cnpj||'').replace(/\D/g,'') + '|' + (Math.round(Number(preco||0) * 100)) + '|' + String(data||'').slice(0,10);
+}
+
 /* "higiênico papel" acha o mesmo que "papel higiênico": cada palavra é
    procurada sozinha, sem acento, sem maiúscula, e singular e plural viram
    a mesma raiz (papéis → papel, copos → copo). "hig" acha "higiênico". */
@@ -47325,6 +47387,9 @@ async function prcCarregar(){
     if(!PRC.semBase) PRC.erro = 'Não consegui baixar a base de preços (' + ((e && e.message) || e) + '). Confira a internet e tente de novo.';
   }
   PRC.carregando = false; PRC.lidoEm = Date.now(); prcPintarStatus(); prcBuscar();
+  /* as marcas chegam depois, sem segurar o PNCP */
+  await prcmIndice();
+  prcPintarStatus(); prcBuscar();
 }
 function prcStatusHtml(){
   if(PRC.semBase) return '⏳ A base ainda está sendo montada pelo robô. A primeira parte chega em até 1 hora — depois é só abrir esta aba de novo.';
@@ -47334,8 +47399,12 @@ function prcStatusHtml(){
   const n = Object.values(PRC.arquivos).reduce((s,a)=>s + a.linhas.length, 0);
   const ate = ind.ate ? fmtDate(ind.ate) : '—';
   const carregando = PRC.carregando ? ` · <b>carregando ${PRC.feitos} de ${PRC.total}…</b>` : '';
+  const mi = PRCM.indice, vz = mi && mi.varredura;
+  const marcas = !mi ? '' : (vz && vz.ciclo > 0)
+    ? ` · Marcas do Compras.gov.br: ${fmtNum(Object.keys(mi.pdms||{}).length)} tipos de produto`
+    : ` · Marcas do Compras.gov.br: robô procurando (${vz && vz.total ? Math.floor(100 * vz.proximo / vz.total) : 0}% dos tipos de produto)`;
   return `Base: compras publicadas de <b>${fmtDate(ind.inicio)}</b> até <b>${ate}</b> · ${fmtNum(n)} itens com vencedor${carregando}`
-    + ` · Goiás, dispensa e pregão, do PNCP`;
+    + ` · Goiás, dispensa e pregão, do PNCP` + marcas;
 }
 function prcPintarStatus(){ const el = document.getElementById('prc-status'); if(el) el.innerHTML = prcStatusHtml(); }
 function prcDigitou(v){
@@ -47362,8 +47431,26 @@ function prcAchar(){
     l.longe = longe;
     achados.push(l);
   }));
+  /* marcas do Compras.gov.br */
+  const chaves = new Map();
+  achados.forEach(l=>{ chaves.set(prcmChave(l.fc, l.vh, l.dr), l); chaves.set(l.c[0] + '/' + l.c[6] + '/' + l.c[7] + '#' + l.num, l); });
+  if(PRCM.nomes.length) prcmTiposPara(t).forEach(p=>{
+    const tipo = PRCM.tipos[p.cod]; if(!tipo) return;
+    tipo.linhas.forEach(l=>{
+      if(PRC.mod === 'dispensa' && l.modCg !== 6) return;
+      if(PRC.mod === 'pregao' && l.modCg === 6) return;
+      if(corte && l.dr < corte) return;
+      let longe = 0;
+      for(const w of t.pos){ const i = l.h.indexOf(' ' + w); if(i < 0) return; if(i > longe) longe = i; }
+      for(const w of t.neg) if(l.h.indexOf(' ' + w) >= 0) return;
+      const igual = chaves.get(prcmChave(l.fc, l.vh, l.dr)) || (l.pn ? chaves.get(l.pn + '#' + l.num) : null);
+      if(igual){ if(l.m) igual.m = l.m; return; }      /* mesma compra que já veio do PNCP */
+      l.longe = longe;
+      achados.push(l);
+    });
+  });
   const v = l=>Number(l.vh) || 0;
-  const data = (a,b)=>String(b.dr || b.c[8]).localeCompare(String(a.dr || a.c[8]));
+  const data = (a,b)=>String(b.dr || (b.c && b.c[8]) || '').localeCompare(String(a.dr || (a.c && a.c[8]) || ''));
   const faixa = l=>l.longe <= 40 ? 0 : l.longe <= 120 ? 1 : 2;
   if(PRC.ordem === 'menor') achados.sort((a,b)=>faixa(a) - faixa(b) || v(a) - v(b));
   else if(PRC.ordem === 'maior') achados.sort((a,b)=>faixa(a) - faixa(b) || v(b) - v(a));
@@ -47374,6 +47461,7 @@ function prcAchar(){
 function prcBuscar(){
   const box = document.getElementById('prc-res');
   if(!box) return;
+  prcmPreparar(PRC.q);
   const achados = prcAchar();
   if(achados === null){
     box.innerHTML = `<div class="card"><div class="lic-vazio">Digite o que procura, por exemplo <b>papel higiênico</b>. A ordem das palavras, acento e plural não importam.</div></div>`;
@@ -47390,7 +47478,41 @@ function prcBuscar(){
   const descMed = desc.length ? desc.reduce((s,x)=>s+x,0) / desc.length : null;
   const unidades = [...new Set(achados.map(l=>String(l.un||'').toUpperCase().trim()).filter(Boolean))];
   PRC.ultimos = achados;
+  const comMarca = achados.filter(l=>l.m);
+  const contaMarca = {};
+  /* no ranking não entra o que não é marca: o nome do produto ("PAPEL HIGIÊNICO"),
+     unidade ("UND", "PACOTE 8 UN") ou "similar"/"própria" */
+  const tq = prcTermos(PRC.q);
+  const naoMarca = /^(un|und|unid|unidade|pacote|pct|pc|peca|cx|caixa|fd|fardo|rolo|ro|kg|g|ml|l|lt|litro|com|de|c|x|similar|propria|generico|diversa|varia|marca|nao|na|sem|\d+[a-z]*)$/;
+  const ehMarca = m=>{ const w = prcPalavras(m); return w.length > 0 && !w.every(x=>naoMarca.test(x) || tq.pos.some(q=>x.indexOf(q) === 0)); };
+  comMarca.forEach(l=>{ if(!ehMarca(l.m)) return; const k = l.m.toUpperCase().replace(/\s+/g,' ').trim(); contaMarca[k] = (contaMarca[k]||0) + 1; });
+  const topMarcas = Object.entries(contaMarca).sort((a,b)=>b[1]-a[1]).slice(0, 6);
+  const marcaHtml = l=>l.m ? `<div class="prc-marca">Marca: <b>${escapeHtml(l.m)}</b></div>` : '';
+  const descHtml = (l, i)=>(l.d.length > 230
+        ? `${escapeHtml(l.d.slice(0, 220))}… <a href="#" class="prc-mini" onclick="prcVerTudo(this, ${i}); return false;">ver tudo</a>`
+        : escapeHtml(l.d)) + marcaHtml(l);
+  const linhaCg = (l, i)=>{
+    const id = l.idc;   /* uasg(6) + modalidade(2) + número(5) + ano(4) */
+    const numero = id.length >= 17 ? `${Number(id.slice(8,13))}/${id.slice(13,17)}` : id;
+    /* o link do Compras.gov.br abre em branco; o robô acha a mesma compra no PNCP */
+    const link = l.pn ? `https://pncp.gov.br/app/editais/${l.pn}` : '';
+    return `<tr>
+      <td class="prc-data">${l.dr ? fmtDate(l.dr) : '—'}</td>
+      <td class="prc-org"><div>${escapeHtml(l.org)}</div>
+        <div class="prc-mini">${escapeHtml(l.cid)}/GO${l.uasg ? ' · ' + escapeHtml(l.uasg) : ''}</div></td>
+      <td class="prc-compra">${l.modCg === 6 ? 'Dispensa' : 'Pregão'}
+        <div class="prc-mini">nº ${escapeHtml(numero)} · item ${escapeHtml(String(l.num||''))}</div>
+        <div class="prc-mini">via Compras.gov.br</div>
+        ${link ? `<a class="prc-mini" href="${escapeAttr(link)}" target="_blank" rel="noopener" title="Abrir no PNCP">🔗 abrir no PNCP</a>` : ''}</td>
+      <td class="prc-desc">${descHtml(l, i)}</td>
+      <td class="prc-num">${fmtNum(Number(l.qtd)||0)}<div class="prc-mini">${escapeHtml(l.un||'')}</div></td>
+      <td class="prc-num">—</td>
+      <td class="prc-num" style="font-weight:700;">${Number(l.vh) > 0 ? fmtMoney(Number(l.vh)) : '—'}</td>
+      <td class="prc-forn"><div>${escapeHtml(l.fn||'—')}</div><div class="prc-mini">${escapeHtml(prcDoc(l.fc))}</div></td>
+    </tr>`;
+  };
   const linha = (l, i)=>{
+    if(l.cg) return linhaCg(l, i);
     const c = l.c;
     const link = `https://pncp.gov.br/app/editais/${c[0]}/${c[6]}/${c[7]}`;
     return `<tr>
@@ -47400,9 +47522,7 @@ function prcBuscar(){
       <td class="prc-compra">${escapeHtml(PRC_MOD[c[4]] || '—')}
         <div class="prc-mini">nº ${escapeHtml(String(c[5]||'—'))}/${escapeHtml(String(c[6]||''))} · item ${escapeHtml(String(l.num||''))}</div>
         <a class="prc-mini" href="${escapeAttr(link)}" target="_blank" rel="noopener" title="Abrir no PNCP">🔗 abrir no PNCP</a></td>
-      <td class="prc-desc">${l.d.length > 230
-        ? `${escapeHtml(l.d.slice(0, 220))}… <a href="#" class="prc-mini" onclick="prcVerTudo(this, ${i}); return false;">ver tudo</a>`
-        : escapeHtml(l.d)}</td>
+      <td class="prc-desc">${descHtml(l, i)}</td>
       <td class="prc-num">${fmtNum(Number(l.qtd)||0)}<div class="prc-mini">${escapeHtml(l.un||'')}</div></td>
       <td class="prc-num">${Number(l.ve) > 0 ? fmtMoney(Number(l.ve)) : '—'}</td>
       <td class="prc-num" style="font-weight:700;">${Number(l.vh) > 0 ? fmtMoney(Number(l.vh)) : '—'}</td>
@@ -47411,7 +47531,8 @@ function prcBuscar(){
   };
   box.innerHTML = `
     <div class="card prc-resumo">
-      <div><b>${fmtNum(achados.length)}</b> itens ganhos encontrados</div>
+      <div><b>${fmtNum(achados.length)}</b> itens ganhos encontrados${comMarca.length ? ` · <b>${fmtNum(comMarca.length)}</b> com marca` : ''}</div>
+      ${topMarcas.length ? `<div>Marcas que mais ganharam: ${topMarcas.map(([m,n])=>`<b>${escapeHtml(m)}</b> (${n})`).join(' · ')}</div>` : ''}
       ${vals.length ? `<div>Preço ganho (unitário): média <b>${fmtMoney(media)}</b> · menor <b>${fmtMoney(Math.min(...vals))}</b> · maior <b>${fmtMoney(Math.max(...vals))}</b></div>` : ''}
       ${descMed !== null ? `<div>Em média, ganharam <b>${(descMed*100).toFixed(1).replace('.',',')}%</b> ${descMed >= 0 ? 'abaixo' : 'acima'} do valor estimado pelo órgão</div>` : ''}
       ${unidades.length > 1 ? `<div class="prc-mini">⚠️ Vieram unidades diferentes (${escapeHtml(unidades.slice(0,6).join(', '))}${unidades.length > 6 ? '…' : ''}) — confira a unidade antes de comparar o preço.</div>` : ''}
@@ -47466,6 +47587,7 @@ function licPainelPrecos(){
       .prc-tab .prc-num{ text-align:right; }
       .prc-tab .prc-desc{ line-height:1.35; }
       .prc-mini{ font-size:11px; color:var(--ink-soft); }
+      .prc-marca{ margin-top:3px; font-size:12px; color:var(--primary); }
       .prc-tab a.prc-mini{ display:inline-block; margin-top:2px; color:var(--primary); }
       .prc-resumo{ display:flex; flex-direction:column; gap:4px; font-size:14px; }
       .prc-barra{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
@@ -61090,6 +61212,17 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-18-f',
+    data: '2026-12-18',
+    titulo: 'Preços ganhos com MARCA + orçamento de escola',
+    itens: [
+      'Preços ganhos agora mostra a MARCA, que vem da Pesquisa de Preços do Compras.gov.br. Um robô busca sozinho, de hora em hora; a primeira passada completa leva cerca de 1 dia.',
+      'No resumo aparecem quantos itens têm marca e as marcas que mais ganharam.',
+      'A marca só aparece para órgãos que compram pelo sistema do governo federal; as outras compras continuam vindo do PNCP, sem marca.',
+      'O PDF do orçamento de escola não mostra mais a forma de pagamento. O de cliente particular continua mostrando.'
+    ]
+  },
   {
     id: '2026-12-18-e',
     data: '2026-12-18',
@@ -74983,7 +75116,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '18/12/2026 15:00';
+const SISTEMA_VERSAO = '18/12/2026 15:25';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');

@@ -1,6 +1,6 @@
 # Robô dos PREÇOS GANHOS (18/12/2026)
 # De hora em hora baixa do PNCP as dispensas e pregões de Goiás e guarda
-# na branch "precos-dados" (uma única versão, sem histórico acumulando).
+# (e as marcas do Compras.gov.br) na branch "precos-dados" (uma única versão, sem histórico acumulando).
 # A tela Licitações > Preços ganhos lê de lá. Custo: zero (repositório público).
 name: Precos PNCP Goias
 
@@ -13,6 +13,7 @@ on:
     branches: [main]
     paths:
       - "ferramentas/precos_pncp.py"
+      - "ferramentas/marcas_compras.py"
       - ".github/workflows/precos-pncp.yml"
   workflow_dispatch:
 
@@ -40,7 +41,14 @@ jobs:
           if git fetch -q --depth=1 origin precos-dados; then git checkout -q FETCH_HEAD; else echo "base nova"; fi
 
       - name: Baixa do PNCP
-        run: python3 ferramentas/precos_pncp.py --pasta dados/precos --minutos 40
+        run: python3 ferramentas/precos_pncp.py --pasta dados/precos --minutos 28
+
+      # 18/12/2026: MARCAS da Pesquisa de Precos do Compras.gov.br (o PNCP nao tem
+      # marca). Varre sozinho todos os tipos de produto, um pedaco por rodada.
+      # Se falhar, o PNCP desta rodada e guardado do mesmo jeito.
+      - name: Baixa as marcas (Compras.gov.br)
+        continue-on-error: true
+        run: python3 ferramentas/marcas_compras.py --pasta dados/marcas --minutos 18
 
       - name: Guarda (substitui a versao anterior)
         run: |
