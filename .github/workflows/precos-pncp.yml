@@ -1,0 +1,44 @@
+# Robô dos PREÇOS GANHOS (18/12/2026)
+# De hora em hora baixa do PNCP as dispensas e pregões de Goiás e guarda
+# na branch "precos-dados" (uma única versão, sem histórico acumulando).
+# A tela Licitações > Preços ganhos lê de lá. Custo: zero (repositório público).
+name: Precos PNCP Goias
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: precos-pncp
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pega a base que ja existe
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dados && cd dados
+          git init -q
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth=1 origin precos-dados; then git checkout -q FETCH_HEAD; else echo "base nova"; fi
+
+      - name: Baixa do PNCP
+        run: python3 ferramentas/precos_pncp.py --pasta dados/precos --minutos 40
+
+      - name: Guarda (substitui a versao anterior)
+        run: |
+          cd dados
+          git checkout -q --orphan nova
+          git add -A
+          git -c user.name="robo-precos" -c user.email="robo-precos@users.noreply.github.com" commit -q -m "Base de precos PNCP Goias"
+          git push -q -f origin nova:precos-dados

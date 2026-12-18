@@ -40804,6 +40804,8 @@ const LIC_ABAS = [
   { id:'enviadas',      rotulo:'Enviadas' },
   { id:'perdidas',      rotulo:'Não ganhamos' },
   { id:'produtos',      rotulo:'Produtos de licitação' },
+  /* 18/12/2026: pesquisa de preços ganhos no PNCP (Goiás) */
+  { id:'precos',        rotulo:'🔎 Preços ganhos' },
   /* 26/11/2026: "bem do lado direito" — as que o prazo passou, enviadas ou não */
   { id:'encerradas',    rotulo:'⏱️ Encerradas' }
 ];
@@ -42047,6 +42049,7 @@ function renderPortalLicitacoes(){
     enviadas: licPainelEnviadas,
     perdidas: licPainelPerdidas,
     produtos: licPainelProdutos,
+    precos: licPainelPrecos,
     encerradas: licPainelEncerradas
   }[licAba] || licPainelOportunidades;
 
@@ -42084,6 +42087,7 @@ function licContagemAbas(){
     enviadas:      licPorEtapa(['enviada']).length + licPorEtapa(['ganhou','ganhou_parcial','entregue']).length,
     perdidas:      licPorEtapa(['perdeu','desistiu']).length,
     produtos:      licHistoricoProdutos().length,
+    precos:        '',
     encerradas:    licEncerradas().length
   };
 }
@@ -42131,7 +42135,7 @@ function licTrilhaHtml(){
       onclick="licIrAba('${a.id}')" ${titulo?`title="${escapeAttr(titulo)}"`:''}>
       ${n>=0 ? `<span class="passo">${n+1}</span>` : ''}
       <span>${escapeHtml(a.rotulo)}</span>
-      <span class="n ${alerta?alerta.classe:''}">${cont[a.id]}</span>
+      ${cont[a.id] === '' ? '' : `<span class="n ${alerta?alerta.classe:''}">${cont[a.id]}</span>`}
     </button>`;
   };
 
@@ -47239,6 +47243,221 @@ function licResultadoParcial(l){
    ABA 5 — PRODUTOS DE LICITAÇÃO (histórico por produto)
    ========================================================= */
 let licProdutoAberto = null;
+
+/* =========================================================
+   PREÇOS GANHOS (18/12/2026)
+   "procurar papel higiênico e ver os vendidos naqueles 12 meses — quem
+   ganhou, por quanto, em que dia". O robô do GitHub
+   (ferramentas/precos_pncp.py, de hora em hora, de graça) baixa do PNCP
+   as dispensas e pregões de Goiás e guarda na branch precos-dados. Aqui o
+   navegador só lê esses arquivos e procura: nada entra no STATE, nada vai
+   pra nuvem, nada pesa no sistema enquanto a aba não é aberta.
+   ========================================================= */
+const PRC_BASE = 'https://raw.githubusercontent.com/mizuvendas/mizu-erp/precos-dados/precos/';
+const PRC_MOD = { 8:'Dispensa', 6:'Pregão eletrônico', 7:'Pregão presencial' };
+const PRC = { indice:null, arquivos:{}, carregando:false, erro:'', semBase:false, feitos:0, total:0,
+  q:'', mod:'todas', meses:12, ordem:'data', limite:300 };
+
+/* "higiênico papel" acha o mesmo que "papel higiênico": cada palavra é
+   procurada sozinha, sem acento, sem maiúscula, e singular e plural viram
+   a mesma raiz (papéis → papel, copos → copo). "hig" acha "higiênico". */
+function prcRadical(w){
+  if(w.length <= 3 || /^\d/.test(w)) return w;
+  if(/(oes|aes)$/.test(w)) return w.slice(0,-3) + 'ao';
+  if(/eis$/.test(w)) return w.slice(0,-3) + 'el';
+  if(/ns$/.test(w)) return w.slice(0,-2) + 'm';
+  if(/[rz]es$/.test(w) && w.length > 4) return w.slice(0,-2);
+  if(/s$/.test(w)) return w.slice(0,-1);
+  return w;
+}
+function prcPalavras(s){
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean).map(prcRadical);
+}
+function prcTermos(q){
+  const pos = [], neg = [];
+  String(q||'').split(/\s+/).forEach(p=>{
+    if(!p) return;
+    const tira = p.charAt(0) === '-';
+    prcPalavras(tira ? p.slice(1) : p).forEach(w=>(tira ? neg : pos).push(w));
+  });
+  return { pos, neg };
+}
+function prcDoc(d){
+  const s = String(d||'').replace(/\D/g,'');
+  if(s.length === 14) return s.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  if(s.length === 11) return s.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  return String(d||'');
+}
+function prcGuardarArquivo(a, j){
+  const compras = j.compras || [];
+  PRC.arquivos[a.nome] = { revisado:a.revisado, itens:a.itens, linhas:(j.itens||[]).map(x=>{
+    const c = compras[x[0]] || [];
+    return { c, num:x[1], d:x[2] || '', h:' ' + prcPalavras(x[2]).join(' ') + ' ', qtd:x[3], un:x[4],
+             ve:x[5], vh:x[6], dr:x[7] || '', fn:x[8] || '', fc:x[9] || '', fp:x[10] || '' };
+  }) };
+}
+async function prcCarregar(){
+  if(PRC.carregando) return;
+  PRC.carregando = true; PRC.erro = ''; PRC.semBase = false; prcPintarStatus();
+  try{
+    const r = await fetch(PRC_BASE + 'indice.json?t=' + Date.now());
+    if(r.status === 404){ PRC.semBase = true; throw new Error('sem base'); }
+    if(!r.ok) throw new Error('índice ' + r.status);
+    PRC.indice = await r.json();
+    /* o mais novo primeiro: a busca já serve enquanto o resto chega */
+    const faltam = (PRC.indice.arquivos||[]).slice().sort((a,b)=>String(b.de).localeCompare(String(a.de)))
+      .filter(a=>{ const t = PRC.arquivos[a.nome]; return !t || t.revisado !== a.revisado || t.itens !== a.itens; });
+    PRC.total = faltam.length; PRC.feitos = 0; prcPintarStatus();
+    let i = 0;
+    const trabalhador = async ()=>{
+      while(i < faltam.length){
+        const a = faltam[i++];
+        const rr = await fetch(PRC_BASE + a.nome + '?r=' + encodeURIComponent((a.revisado||'') + '-' + a.itens));
+        if(!rr.ok) throw new Error(a.nome + ' ' + rr.status);
+        prcGuardarArquivo(a, await rr.json());
+        PRC.feitos++; prcPintarStatus();
+        if(PRC.feitos % 8 === 0) prcBuscar();
+      }
+    };
+    await Promise.all([trabalhador(), trabalhador(), trabalhador(), trabalhador()]);
+  }catch(e){
+    if(!PRC.semBase) PRC.erro = 'Não consegui baixar a base de preços (' + ((e && e.message) || e) + '). Confira a internet e tente de novo.';
+  }
+  PRC.carregando = false; prcPintarStatus(); prcBuscar();
+}
+function prcStatusHtml(){
+  if(PRC.semBase) return '⏳ A base ainda está sendo montada pelo robô. A primeira parte chega em até 1 hora — depois é só abrir esta aba de novo.';
+  if(PRC.erro) return `<span style="color:var(--negative);">${escapeHtml(PRC.erro)}</span> <button class="btn btn-sm" onclick="prcCarregar()">Tentar de novo</button>`;
+  const ind = PRC.indice;
+  if(!ind) return 'Abrindo a base de preços…';
+  const n = Object.values(PRC.arquivos).reduce((s,a)=>s + a.linhas.length, 0);
+  const ate = ind.ate ? fmtDate(ind.ate) : '—';
+  const carregando = PRC.carregando ? ` · <b>carregando ${PRC.feitos} de ${PRC.total}…</b>` : '';
+  return `Base: compras publicadas de <b>${fmtDate(ind.inicio)}</b> até <b>${ate}</b> · ${fmtNum(n)} itens com vencedor${carregando}`
+    + ` · Goiás, dispensa e pregão, do PNCP`;
+}
+function prcPintarStatus(){ const el = document.getElementById('prc-status'); if(el) el.innerHTML = prcStatusHtml(); }
+function prcDigitou(v){
+  clearTimeout(prcDigitou._t);
+  prcDigitou._t = setTimeout(()=>{ PRC.q = v; prcBuscar(); }, 250);
+}
+function prcAchar(){
+  const t = prcTermos(PRC.q);
+  if(!t.pos.length) return null;
+  let corte = '';
+  if(PRC.meses){ const d = new Date(); d.setMonth(d.getMonth() - PRC.meses); corte = d.toISOString().slice(0,10); }
+  const achados = [];
+  Object.values(PRC.arquivos).forEach(arq=>arq.linhas.forEach(l=>{
+    const mod = Number(l.c[4]);
+    if(PRC.mod === 'dispensa' && mod !== 8) return;
+    if(PRC.mod === 'pregao' && mod === 8) return;
+    if(corte && (l.dr || l.c[8] || '') < corte) return;
+    for(const w of t.pos) if(l.h.indexOf(' ' + w) < 0) return;
+    for(const w of t.neg) if(l.h.indexOf(' ' + w) >= 0) return;
+    achados.push(l);
+  }));
+  const v = l=>Number(l.vh) || 0;
+  if(PRC.ordem === 'menor') achados.sort((a,b)=>v(a) - v(b));
+  else if(PRC.ordem === 'maior') achados.sort((a,b)=>v(b) - v(a));
+  else achados.sort((a,b)=>String(b.dr || b.c[8]).localeCompare(String(a.dr || a.c[8])));
+  return achados;
+}
+function prcBuscar(){
+  const box = document.getElementById('prc-res');
+  if(!box) return;
+  const achados = prcAchar();
+  if(achados === null){
+    box.innerHTML = `<div class="card"><div class="lic-vazio">Digite o que procura, por exemplo <b>papel higiênico</b>. A ordem das palavras, acento e plural não importam.</div></div>`;
+    return;
+  }
+  if(!achados.length){
+    box.innerHTML = `<div class="card"><div class="lic-vazio">Nada encontrado${PRC.carregando ? ' ainda — a base está carregando' : ''}. Tente menos palavras ou o começo delas (ex.: <b>papel hig</b>).</div></div>`;
+    return;
+  }
+  const com = achados.filter(l=>Number(l.vh) > 0);
+  const vals = com.map(l=>Number(l.vh));
+  const media = vals.length ? vals.reduce((s,x)=>s+x,0) / vals.length : 0;
+  const desc = com.filter(l=>Number(l.ve) > 0).map(l=>1 - Number(l.vh) / Number(l.ve));
+  const descMed = desc.length ? desc.reduce((s,x)=>s+x,0) / desc.length : null;
+  const unidades = [...new Set(achados.map(l=>String(l.un||'').toUpperCase().trim()).filter(Boolean))];
+  const linha = l=>{
+    const c = l.c;
+    const link = `https://pncp.gov.br/app/editais/${c[0]}/${c[6]}/${c[7]}`;
+    return `<tr>
+      <td>${l.dr ? fmtDate(l.dr) : '—'}</td>
+      <td>${c[8] ? fmtDate(c[8]) : '—'}</td>
+      <td><div>${escapeHtml(c[1]||'')}</div><div class="prc-mini">${escapeHtml(prcDoc(c[0]))}</div></td>
+      <td>${escapeHtml(c[2]||'')}/${escapeHtml(c[3]||'')}</td>
+      <td>${escapeHtml(PRC_MOD[c[4]] || '—')}<div class="prc-mini">nº ${escapeHtml(String(c[5]||'—'))}/${escapeHtml(String(c[6]||''))} · item ${escapeHtml(String(l.num||''))}</div></td>
+      <td class="prc-desc">${escapeHtml(l.d)}</td>
+      <td style="text-align:right;white-space:nowrap;">${fmtNum(Number(l.qtd)||0)} ${escapeHtml(l.un||'')}</td>
+      <td style="text-align:right;white-space:nowrap;">${Number(l.ve) > 0 ? fmtMoney(Number(l.ve)) : '—'}</td>
+      <td style="text-align:right;white-space:nowrap;font-weight:700;">${Number(l.vh) > 0 ? fmtMoney(Number(l.vh)) : '—'}</td>
+      <td><div>${escapeHtml(l.fn||'—')}</div><div class="prc-mini">${escapeHtml(prcDoc(l.fc))}${l.fp ? ' · ' + escapeHtml(l.fp) : ''}</div></td>
+      <td><a href="${escapeAttr(link)}" target="_blank" rel="noopener" title="Abrir no PNCP">🔗 PNCP</a></td>
+    </tr>`;
+  };
+  box.innerHTML = `
+    <div class="card prc-resumo">
+      <div><b>${fmtNum(achados.length)}</b> itens ganhos encontrados</div>
+      ${vals.length ? `<div>Preço ganho (unitário): média <b>${fmtMoney(media)}</b> · menor <b>${fmtMoney(Math.min(...vals))}</b> · maior <b>${fmtMoney(Math.max(...vals))}</b></div>` : ''}
+      ${descMed !== null ? `<div>Em média, ganharam <b>${(descMed*100).toFixed(1).replace('.',',')}%</b> ${descMed >= 0 ? 'abaixo' : 'acima'} do valor estimado pelo órgão</div>` : ''}
+      ${unidades.length > 1 ? `<div class="prc-mini">⚠️ Vieram unidades diferentes (${escapeHtml(unidades.slice(0,6).join(', '))}${unidades.length > 6 ? '…' : ''}) — confira a unidade antes de comparar o preço.</div>` : ''}
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table class="data-table prc-tab">
+          <thead><tr>
+            <th>Ganho em</th><th>Publicado em</th><th>Órgão</th><th>Cidade</th><th>Modalidade</th>
+            <th>Descrição do item</th><th style="text-align:right;">Qtd</th><th style="text-align:right;">Estimado (un.)</th>
+            <th style="text-align:right;">Ganho (un.)</th><th>Empresa que ganhou</th><th></th>
+          </tr></thead>
+          <tbody>${achados.slice(0, PRC.limite).map(linha).join('')}</tbody>
+        </table>
+      </div>
+      ${achados.length > PRC.limite ? `<div style="text-align:center;margin-top:10px;">
+        <span class="help-text">Mostrando ${fmtNum(PRC.limite)} de ${fmtNum(achados.length)}.</span>
+        <button class="btn btn-sm" onclick="PRC.limite += 300; prcBuscar();">Mostrar mais</button></div>` : ''}
+    </div>`;
+}
+function licPainelPrecos(){
+  if(!PRC.indice && !PRC.carregando && !PRC.erro && !PRC.semBase) setTimeout(prcCarregar, 0);
+  setTimeout(prcBuscar, 0);
+  const op = (v, rot, atual)=>`<option value="${v}" ${String(atual)===String(v)?'selected':''}>${rot}</option>`;
+  return `
+    <style>
+      .prc-tab td{ vertical-align:top; font-size:12.5px; }
+      .prc-tab .prc-desc{ min-width:260px; max-width:460px; white-space:normal; }
+      .prc-mini{ font-size:11.5px; color:var(--ink-soft); }
+      .prc-resumo{ display:flex; flex-direction:column; gap:4px; font-size:14px; }
+      .prc-barra{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+      .prc-barra input, .prc-barra select{ padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; font-size:14px; }
+    </style>
+    <div class="lic-topo">
+      <div>
+        <h3>🔎 Preços ganhos</h3>
+        <div class="sub">Quem ganhou, por quanto e quando — dispensas e pregões de Goiás no PNCP. Escreva as palavras em qualquer ordem; acento e plural não importam. Use <b>-palavra</b> pra tirar (ex.: <b>papel higiênico -toalha</b>).</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="prc-barra">
+        <input id="prc-q" type="text" placeholder="🔎 Ex.: papel higiênico 30m" value="${escapeAttr(PRC.q)}"
+          oninput="prcDigitou(this.value)" onkeydown="if(event.key==='Enter'){ PRC.q=this.value; prcBuscar(); }" style="flex:1 1 320px;">
+        <select id="prc-mod" onchange="PRC.mod=this.value; prcBuscar();">
+          ${op('todas','Dispensa e pregão',PRC.mod)}${op('dispensa','Só dispensa',PRC.mod)}${op('pregao','Só pregão',PRC.mod)}
+        </select>
+        <select id="prc-meses" onchange="PRC.meses=Number(this.value); prcBuscar();">
+          ${op(12,'Últimos 12 meses',PRC.meses)}${op(6,'Últimos 6 meses',PRC.meses)}${op(3,'Últimos 3 meses',PRC.meses)}${op(1,'Último mês',PRC.meses)}
+        </select>
+        <select id="prc-ordem" onchange="PRC.ordem=this.value; prcBuscar();">
+          ${op('data','Mais recentes primeiro',PRC.ordem)}${op('menor','Menor preço primeiro',PRC.ordem)}${op('maior','Maior preço primeiro',PRC.ordem)}
+        </select>
+      </div>
+      <div id="prc-status" class="help-text" style="margin:8px 0 0;">${prcStatusHtml()}</div>
+    </div>
+    <div id="prc-res"></div>`;
+}
 
 function licPainelProdutos(){
   const produtos = licHistoricoProdutos();
@@ -60834,6 +61053,17 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-18-d',
+    data: '2026-12-18',
+    titulo: 'Licitações: nova aba Preços ganhos',
+    itens: [
+      'Procure qualquer produto (ex.: papel higiênico) e veja quem ganhou, por quanto e quando, nas dispensas e pregões de Goiás no PNCP.',
+      'Mostra órgão, CNPJ, cidade, data de publicação, data em que ganhou, descrição completa, valor estimado, valor ganho, a empresa vencedora e o link do PNCP.',
+      'As palavras podem vir em qualquer ordem; acento e plural não importam. Use -palavra para tirar (ex.: papel higiênico -toalha).',
+      'A base é montada por um robô gratuito, de hora em hora, dos 12 meses para trás até hoje. Nos primeiros dias ela ainda está crescendo.'
+    ]
+  },
   {
     id: '2026-12-18-c',
     data: '2026-12-18',
@@ -74704,7 +74934,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '18/12/2026 12:25';
+const SISTEMA_VERSAO = '18/12/2026 12:50';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
