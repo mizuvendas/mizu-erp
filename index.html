@@ -24976,6 +24976,20 @@ function gerarPdfPropostaPublica(orcamento, cliente){
   janela.document.close();
 }
 
+function textoPagamentoOrcamento(o){
+  const cond = o.condicaoPagamento || (o.pagadorId ? 'boleto' : 'vista');
+  const nome = nomeFormaPagamento({ ...o, condicaoPagamento: cond });
+  if(cond === 'boleto'){
+    const pz = (o.prazosBoleto || []).filter(n=>Number(n) >= 0);
+    if(pz.length) return `${nome} — ${pz.join('/')} dias`;
+    if(o.vencimentoReceber) return `${nome} — vencimento ${fmtDate(o.vencimentoReceber)}`;
+  }
+  if(cond === 'crediario' && Number(o.crediarioParcelas) > 0){
+    return `${nome} em ${o.crediarioParcelas}x`;
+  }
+  return nome;
+}
+
 function gerarPdfOrcamento(id){
   const orcamento = STATE.orcamentos.find(o=>o.id===id);
   if(!orcamento) return;
@@ -25071,7 +25085,11 @@ function gerarPdfOrcamento(id){
   const prazos = [
     ehEscola ? linhaSeTiver('Data do orçamento', fmtDate(orcamento.data)) : '',
     linhaSeTiver('Validade do orçamento', fmtDate(validadeAte)),
-    linhaSeTiver('Prazo de entrega', orcamento.prazoEntrega)
+    linhaSeTiver('Prazo de entrega', orcamento.prazoEntrega),
+    /* 18/12/2026: "sempre que gerar o PDF do orçamento mostre sempre o
+       tipo de pagamento". Orçamento antigo sem nada salvo: o mesmo padrão
+       do resto do sistema (boleto se tem pagador, senão à vista). */
+    linhaSeTiver('Forma de pagamento', textoPagamentoOrcamento(orcamento))
   ].filter(Boolean).join('');
 
   const janela = window.open('', '_blank');
@@ -60817,6 +60835,15 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
 
 const NOVIDADES = [
   {
+    id: '2026-12-18-c',
+    data: '2026-12-18',
+    titulo: 'PDF do orçamento mostra a forma de pagamento',
+    itens: [
+      'Todo PDF de orçamento (escola e particular) agora tem a linha Forma de pagamento: PIX, Dinheiro, Cartão, Crediário em Nx ou Boleto com os prazos (ex.: 30/60/90 dias).',
+      'Orçamento antigo sem forma salva sai como À vista. A proposta de órgão público continua igual.'
+    ]
+  },
+  {
     id: '2026-12-18-b',
     data: '2026-12-18',
     titulo: 'Roteiro do motorista: item com aspas no nome já marca como coletado',
@@ -74677,7 +74704,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '18/12/2026 11:35';
+const SISTEMA_VERSAO = '18/12/2026 12:25';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
