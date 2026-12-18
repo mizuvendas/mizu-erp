@@ -41504,6 +41504,7 @@ function licCustoItem(it, l){
      (it.custo / fretes) fica guardado, sem mexer no histórico de preços. */
   const temPago = it.custoPago != null && it.custoPago !== '';
   const temFretePago = it.fretePago != null && it.fretePago !== '';
+  const temImpPago = it.impostoPago != null && it.impostoPago !== '';
   const produto = licNumDireto(temPago ? it.custoPago : it.custo) * qtd;
   /* acessórios saiu do formulário: um valor a menos pra ela preencher.
      Se algum item antigo ainda tiver, continua entrando na conta. */
@@ -41517,14 +41518,14 @@ function licCustoItem(it, l){
   const freteRateado = licFreteFinalDoItem(it, l);
   const freteCliente = freteItemCliente + freteRateado;
   const venda = licPrecoUnit(it) * qtd;
-  const impostoPct = licNumDireto(l && l.impostoPct);
+  const impostoPct = temImpPago ? licNumDireto(it.impostoPago) : licNumDireto(l && l.impostoPct);
   const comissaoPct = licNumDireto(l && l.comissaoPct);
   const imposto = venda * (impostoPct/100);
   const comissao = venda * (comissaoPct/100);
   const total = produto + acessorios + freteNos + freteCliente + imposto + comissao;
   return { qtd, produto, acessorios, freteNos, freteCliente,
            freteItemCliente, freteRateado, imposto, comissao, total,
-           impostoPct, comissaoPct, real: temPago || temFretePago,
+           impostoPct, comissaoPct, real: temPago || temFretePago || temImpPago,
            lucro: venda - total,
            margem: venda>0 ? ((venda-total)/venda*100) : 0,
            /* custo que não depende do preço de venda — serve pra dizer o piso */
@@ -41541,38 +41542,100 @@ function licPisoItem(it, l){
 }
 /* O custo que estava previsto, ignorando o que ela anotou como pago. */
 function licCustoPrevisto(it, l){
-  const c = Object.assign({}, it); delete c.custoPago; delete c.fretePago;
+  const c = Object.assign({}, it); delete c.custoPago; delete c.fretePago; delete c.impostoPago;
   return licCustoItem(c, l === undefined ? licDonoDoItem(it) : l);
 }
 function licTemCustoReal(l){ return (l.itens || []).some(it=>licCustoItem(it, l).real); }
+/* 17/12/2026: "clicar em editar custo real, colocar o custo do produto, o frete, o
+   imposto que já está padrão, e na mesma janela ele me mostra um relatório em cima disso".
+   Os campos já vêm com o previsto; o relatório se refaz a cada número digitado. */
+function licCrItens(l){ return licEhParcial(l) ? licItensGanhos(l) : (l.itens || []); }
+function licCrNum(v){ return v == null || v === '' ? '' : String(Math.round(licNumDireto(v) * 100) / 100).replace('.', ','); }
+/* a conta de cada item com o que está digitado na janela (sem gravar nada) */
+function licCrDados(l, m){
+  const itens = licCrItens(l);
+  return itens.map((it, i)=>{
+    const tr = m ? m.querySelector(`tr[data-cr-id="${CSS.escape(String(it.id || i))}"]`) : null;
+    const val = c=>tr ? tr.querySelector(`[data-cr="${c}"]`).value.trim() : '';
+    const copia = Object.assign({}, it);
+    if(tr){
+      copia.custoPago = val('pago') === '' ? undefined : licNumDireto(val('pago'));
+      copia.fretePago = val('frete') === '' ? undefined : licNumDireto(val('frete'));
+      copia.impostoPago = val('imp') === '' ? undefined : licNumDireto(val('imp'));
+    }
+    const r = licCustoItem(copia, l), p = licCustoPrevisto(it, l), venda = licPrecoTotal(it);
+    return { it, i, venda, r, p, frete: r.freteNos + r.freteCliente, lucro: venda - r.total, lucroPrev: venda - p.total };
+  });
+}
+function licCrRelatorioHtml(l, dados, imprimir){
+  const soma = k=>dados.reduce((s, d)=>s + (typeof k === 'function' ? k(d) : d[k]), 0);
+  const tv = soma('venda'), tp = soma(d=>d.r.produto + d.r.acessorios), tf = soma('frete'), ti = soma(d=>d.r.imposto), tc = soma(d=>d.r.comissao);
+  const tl = soma('lucro'), tlp = soma('lucroPrev'), dif = tl - tlp;
+  const temCom = dados.some(d=>d.r.comissao > 0);
+  const pct = (a, b)=>b > 0 ? (a / b * 100).toFixed(1).replace('.', ',') + '%' : '—';
+  const f = v=>escapeHtml(fmtMoney(v));
+  const cor = v=>v < 0 ? 'color:#C4483D;font-weight:700;' : '';
+  return `<table class="lic-cr-rel">
+    <thead><tr><th>Item</th><th class="num">Venda</th><th class="num">Produto</th><th class="num">Frete</th><th class="num">Imposto</th>${temCom ? '<th class="num">Comissão</th>' : ''}<th class="num">Lucro</th><th class="num">Margem</th></tr></thead>
+    <tbody>${dados.map(d=>`<tr class="${d.lucro < 0 ? 'prej' : ''}"><td>${String(Number(d.it.numero) || d.i + 1).padStart(2, '0')}. ${escapeHtml((d.it.descricaoProposta || d.it.descricao || '').slice(0, imprimir ? 90 : 38))}</td>
+      <td class="num">${f(d.venda)}</td><td class="num">${f(d.r.produto + d.r.acessorios)}</td><td class="num">${f(d.frete)}</td><td class="num">${f(d.r.imposto)} <small>(${String(d.r.impostoPct).replace('.', ',')}%)</small></td>${temCom ? `<td class="num">${f(d.r.comissao)}</td>` : ''}
+      <td class="num" style="${cor(d.lucro)}">${f(d.lucro)}</td><td class="num" style="${cor(d.lucro)}">${pct(d.lucro, d.venda)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td><td class="num">${f(tv)}</td><td class="num">${f(tp)}</td><td class="num">${f(tf)}</td><td class="num">${f(ti)}</td>${temCom ? `<td class="num">${f(tc)}</td>` : ''}<td class="num" style="${cor(tl)}">${f(tl)}</td><td class="num" style="${cor(tl)}">${pct(tl, tv)}</td></tr></tfoot>
+  </table>
+  <div class="lic-cr-comp">
+    <div><span>Lucro previsto</span><b>${f(tlp)}</b><small>${pct(tlp, tv)}</small></div>
+    <div><span>Lucro real</span><b style="${cor(tl)}">${f(tl)}</b><small>${pct(tl, tv)}</small></div>
+    <div><span>Diferença</span><b style="color:${dif < 0 ? '#C4483D' : '#2E7D5B'};">${dif >= 0 ? '+' : ''}${f(dif)}</b><small>${dif < 0 ? 'abaixo do previsto' : dif > 0 ? 'acima do previsto' : 'igual ao previsto'}</small></div>
+  </div>
+  ${dados.some(d=>d.lucro < 0) ? `<div class="lic-cr-aviso">⚠️ ${dados.filter(d=>d.lucro < 0).length} item(ns) com prejuízo (em vermelho).</div>` : ''}`;
+}
+const LIC_CR_CSS = `.lic-cr-rel{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px;}
+  .lic-cr-rel th,.lic-cr-rel td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top;}
+  .lic-cr-rel .num{text-align:right;white-space:nowrap;} .lic-cr-rel small{color:#888;}
+  .lic-cr-rel tfoot td{font-weight:800;border-top:2px solid #999;}
+  .lic-cr-rel tr.prej td{background:rgba(196,72,61,.08);}
+  .lic-cr-comp{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;}
+  .lic-cr-comp div{flex:1;min-width:150px;border:1px solid #ddd;border-radius:10px;padding:8px 10px;}
+  .lic-cr-comp span{display:block;font-size:11.5px;color:#777;} .lic-cr-comp b{display:block;font-size:17px;} .lic-cr-comp small{color:#888;}
+  .lic-cr-aviso{margin-top:8px;color:#C4483D;font-weight:700;}`;
 function licEditarCustoAbrir(id){
   const l = licAchar(id); if(!l) return;
-  const itens = licEhParcial(l) ? licItensGanhos(l) : (l.itens || []);
+  const itens = licCrItens(l);
   const velho = document.getElementById('lic-custo-real'); if(velho) velho.remove();
-  const num = v => v == null || v === '' ? '' : String(licNumDireto(v)).replace('.', ',');
   const m = document.createElement('div');
   m.id = 'lic-custo-real'; m.className = 'modal-overlay open';
-  m.innerHTML = `<div class="modal-box" style="width:min(820px,96vw);max-width:96vw;max-height:92vh;overflow-y:auto;">
-    <h3 style="margin-top:0;">✏️ Editar custo — o que paguei de verdade</h3>
-    <p class="help-text" style="margin-top:0;">Deixe em branco para usar o previsto. O lucro do cartão passa a usar o que você digitar aqui.</p>
+  m.innerHTML = `<div class="modal-box" style="width:min(1050px,97vw);max-width:97vw;max-height:94vh;overflow-y:auto;">
+    <style>${LIC_CR_CSS} #lic-custo-real input{width:100px;text-align:right;} #lic-custo-real input.imp{width:62px;}</style>
+    <h3 style="margin-top:0;">✏️ Editar custo real</h3>
+    <p class="help-text" style="margin-top:0;">${escapeHtml(l.orgao || '')}${l.numero ? ' · nº ' + escapeHtml(l.numero) : ''}. Os campos já vêm com o previsto — troque pelo que vai pagar de verdade. O relatório embaixo se refaz na hora.</p>
     <div class="table-wrap"><table class="data-table"><thead><tr><th>Item</th><th class="num">Qtd</th>
-      <th class="num">Previsto (un.)</th><th class="num">Paguei (un.)</th><th class="num">Frete que paguei (total)</th></tr></thead><tbody>
+      <th class="num">Custo do produto (un.)</th><th class="num">Frete (total do item)</th><th class="num">Imposto (%)</th></tr></thead><tbody>
       ${itens.map((it, i)=>{ const p = licCustoPrevisto(it, l);
+        const vC = it.custoPago != null && it.custoPago !== '' ? it.custoPago : it.custo;
+        const vF = it.fretePago != null && it.fretePago !== '' ? it.fretePago : (p.freteNos + p.freteItemCliente);
+        const vI = it.impostoPago != null && it.impostoPago !== '' ? it.impostoPago : licNumDireto(l.impostoPct);
         return `<tr data-cr-id="${escapeAttr(String(it.id || i))}"><td>${String(Number(it.numero)||i+1).padStart(2,'0')}. ${escapeHtml((it.descricaoProposta||it.descricao||'').slice(0,70))}</td>
-        <td class="num">${p.qtd}</td><td class="num">${escapeHtml(fmtMoney(licNumDireto(it.custo)))}</td>
-        <td class="num"><input type="text" inputmode="decimal" data-cr="pago" value="${escapeAttr(num(it.custoPago))}" placeholder="${escapeAttr(fmtMoney(licNumDireto(it.custo)))}" style="width:110px;text-align:right;"></td>
-        <td class="num"><input type="text" inputmode="decimal" data-cr="frete" value="${escapeAttr(num(it.fretePago))}" placeholder="${escapeAttr(fmtMoney(p.freteNos + p.freteItemCliente))}" style="width:110px;text-align:right;"></td></tr>`; }).join('')}
+        <td class="num">${p.qtd}</td>
+        <td class="num"><input type="text" inputmode="decimal" data-cr="pago" value="${escapeAttr(licCrNum(vC))}"><br><small style="color:var(--ink-faint);">previsto ${escapeHtml(fmtMoney(licNumDireto(it.custo)))}</small></td>
+        <td class="num"><input type="text" inputmode="decimal" data-cr="frete" value="${escapeAttr(licCrNum(vF))}"><br><small style="color:var(--ink-faint);">previsto ${escapeHtml(fmtMoney(p.freteNos + p.freteItemCliente))}</small></td>
+        <td class="num"><input type="text" inputmode="decimal" class="imp" data-cr="imp" value="${escapeAttr(licCrNum(vI))}"><br><small style="color:var(--ink-faint);">padrão ${escapeHtml(licCrNum(l.impostoPct) || '0')}%</small></td></tr>`; }).join('')}
     </tbody></table></div>
-    <div class="modal-actions"><button type="button" class="btn" data-cr-sair>Cancelar</button><button type="button" class="btn btn-primary" data-cr-ok>Salvar</button></div></div>`;
+    <h4 style="margin:14px 0 2px;">📊 Relatório</h4>
+    <div id="lic-cr-rel"></div>
+    <div class="modal-actions"><button type="button" class="btn" data-cr-imprimir>🖨️ Imprimir / salvar PDF</button><button type="button" class="btn" data-cr-sair>Cancelar</button><button type="button" class="btn btn-primary" data-cr-ok>Salvar</button></div></div>`;
   document.body.appendChild(m);
+  const redesenhar = ()=>{ const a = licAchar(id); if(a) m.querySelector('#lic-cr-rel').innerHTML = licCrRelatorioHtml(a, licCrDados(a, m)); };
+  m.addEventListener('input', ev=>{ if(ev.target.closest('[data-cr]')) redesenhar(); });
+  redesenhar();
   m.addEventListener('click', ev=>{
     if(ev.target === m || ev.target.closest('[data-cr-sair]')){ m.remove(); return; }
+    if(ev.target.closest('[data-cr-imprimir]')){ licCrImprimir(id, m); return; }
     if(!ev.target.closest('[data-cr-ok]')) return;
     const a = licAchar(id); if(!a){ m.remove(); return; }
     let mudou = 0;
-    m.querySelectorAll('tr[data-cr-id]').forEach((tr, i)=>{
-      const it = (licEhParcial(a) ? licItensGanhos(a) : (a.itens || [])).find((x, k)=>String(x.id || k) === tr.dataset.crId) ; if(!it) return;
-      [['pago','custoPago'],['frete','fretePago']].forEach(([campo, chave])=>{
+    licCrItens(a).forEach((it, k)=>{
+      const tr = m.querySelector(`tr[data-cr-id="${CSS.escape(String(it.id || k))}"]`); if(!tr) return;
+      [['pago','custoPago'],['frete','fretePago'],['imp','impostoPago']].forEach(([campo, chave])=>{
         const v = tr.querySelector(`[data-cr="${campo}"]`).value.trim();
         const antes = it[chave] == null ? '' : String(it[chave]);
         if(v === ''){ if(antes !== ''){ delete it[chave]; mudou++; } }
@@ -41581,11 +41644,23 @@ function licEditarCustoAbrir(id){
     });
     m.remove();
     if(!mudou){ showToast('Nada mudou.', 'info'); return; }
-    licRegistrar(a, '✏️ Custo pago anotado (lucro real atualizado).');
+    licRegistrar(a, '✏️ Custo real anotado (produto, frete e imposto).');
     saveState(); renderPortalLicitacoes();
-    const t2 = licTotalLicitacao(a);
-    showToast(`Salvo. Lucro real: ${fmtMoney(t2.lucro)}.`, 'success');
+    showToast(`Salvo. Lucro real: ${fmtMoney(licTotalLicitacao(a).lucro)}.`, 'success');
   });
+}
+function licCrImprimir(id, m){
+  const l = licAchar(id); if(!l) return;
+  const j = window.open('', '_blank');
+  if(!j){ showToast('O navegador bloqueou a janela. Libere os pop-ups para este site.', 'error'); return; }
+  const E = typeof dadosProposta === 'function' ? dadosProposta() : {};
+  j.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Custo real - ${escapeHtml(String(l.numero || l.id))}</title>
+    <style>body{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#111;margin:22px;} h1{font-size:15px;margin:0 0 2px;} .sub{color:#555;margin-bottom:12px;} ${LIC_CR_CSS} @page{size:A4;margin:12mm;}</style></head><body>
+    <h1>Custo real × previsto</h1>
+    <div class="sub">${escapeHtml(E.nome || E.razaoSocial || 'Mizu')} · ${escapeHtml(l.orgao || '')}${l.numero ? ' · nº ' + escapeHtml(l.numero) : ''} · ${new Date().toLocaleDateString('pt-BR')}</div>
+    ${licCrRelatorioHtml(l, licCrDados(l, m), true)}
+    <script>setTimeout(()=>window.print(), 300);<\/script></body></html>`);
+  j.document.close();
 }
 function licTotalLicitacao(l){
   let venda=0, custo=0, teto=0;
@@ -60742,6 +60817,16 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
 
 const NOVIDADES = [
   {
+    id: '2026-12-18-a',
+    data: '2026-12-18',
+    titulo: 'Editar custo real: produto, frete e imposto, com relatório na mesma janela',
+    itens: [
+      'Na licitação ganha, ✏️ Editar custo abre com o custo do produto, o frete e o imposto (%) de cada item já preenchidos com o previsto — troque pelo que vai pagar de verdade.',
+      'Na mesma janela aparece o relatório: venda, produto, frete, imposto, lucro e margem por item, o total, e o lucro previsto × real com a diferença. Item com prejuízo fica em vermelho. Ele se refaz enquanto você digita.',
+      'Botão 🖨️ Imprimir / salvar PDF do relatório.'
+    ]
+  },
+  {
     id: '2026-12-17-b',
     data: '2026-12-17',
     titulo: 'Cotações Instagram: anexar o arquivo do Meta AI · cotação solta não se perde mais',
@@ -74585,7 +74670,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '17/12/2026 20:10';
+const SISTEMA_VERSAO = '18/12/2026 08:55';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
