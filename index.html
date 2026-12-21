@@ -23669,6 +23669,7 @@ function renderOrcamentosLicitacao(){
                 ${l && etapa==='ganhou_parcial' ? `<button class="btn btn-sm" onclick="licResultado('${l.id}','ganhou_parcial')" title="Mudar quais itens ganhamos">✎ Corrigir</button>` : ''}
                 ${l && etapa==='proposta' ? `<button class="btn btn-sm btn-primary" onclick="licMarcarEnviada('${l.id}')" title="Sai de Falta enviar e vai pra Enviadas">✈ Já enviei</button>
                   <button class="btn btn-sm" onclick="licAbrirDoOrcamento('${l.id}','proposta')">Abrir proposta</button>` : ''}
+                ${l && (etapa==='ganhou' || etapa==='ganhou_parcial' || etapa==='entregue') ? propBotoesNota(o) : ''}
                 ${l && decidida ? `<button class="btn btn-sm" onclick="licAbrirDoOrcamento('${l.id}','compra')">Ver</button>` : ''}
                 ${l ? `<button class="btn btn-sm" onclick="licAbrirAnalise('${l.id}')" title="Custo x venda, item por item">📊 Análise</button>` : ''}
                 ${!l ? `<span style="font-size:11.5px;color:var(--ink-faint);">licitação removida</span>` : ''}
@@ -23684,6 +23685,22 @@ function renderOrcamentosLicitacao(){
         ? 'A data de envio é um dia antes do encerramento, como vocês sempre fazem — e quando esse dia cai no fim de semana, o sistema puxa pra sexta. Marcando <b>Já enviei</b>, a proposta vai pra aba Enviadas e o lembrete se dá por cumprido.'
         : 'Estas não aparecem em Orçamentos de propósito — elas se resolvem com ganhou ou perdeu, não com aprovado ou entregue. Marcando que ganhou, o sistema oferece lançar a venda.'}
     </div>`;
+}
+
+/* 21/12/2026: "em Proposta de licitação, Ganhamos, quero poder gerar a nota
+   fiscal, com o vínculo lá no orçamento". É a mesma emissão de Orçamentos
+   (a nota fica presa ao orçamento pelo orcamentoId). No ganho parcial o
+   orçamento já ficou só com os itens ganhos, então a nota sai só com eles. */
+function propBotoesNota(o){
+  if(!o || typeof nfeNotaDoOrcamento !== 'function') return '';
+  const nota = nfeNotaDoOrcamento(o.id);
+  if(nota) return `<button class="btn btn-sm" onclick="nfeBaixarPdfDaNota('${nota.chave}')">⬇️ Nota nº ${escapeHtml(String(nota.numero||''))}</button>
+    <button class="btn btn-sm" onclick="nfeBaixarXmlDaNota('${nota.chave}')">⬇️ XML</button>
+    <button class="btn btn-sm" onclick="abrirOpcoesControleEntrega('${o.id}')">📦 Controle de entrega</button>`;
+  const nc = nfeNotaCanceladaDoOrcamento(o.id);
+  const emitir = orc2Convertido(o) ? `abrirOpcoesEmitirDepois('${o.id}')` : `abrirOpcoesFecharVenda('${o.id}')`;
+  return `<button class="btn btn-sm btn-primary" onclick="${emitir}">🧾 ${nc ? 'Emitir outra nota' : 'Gerar nota fiscal'}</button>
+    <button class="btn btn-sm" onclick="verEspelhoNfe('${o.id}', 55)" title="Monta a nota sem enviar — dá pra conferir antes">👁 Espelho</button>`;
 }
 
 /* Leva pro portal de licitações, na tela certa. */
@@ -61213,6 +61230,16 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
 
 const NOVIDADES = [
   {
+    id: '2026-12-21-a',
+    data: '2026-12-21',
+    titulo: 'Proposta de licitação: nota fiscal em Ganhamos',
+    itens: [
+      'Em Proposta de licitação, na aba Ganhamos, cada proposta ganha tem o botão Gerar nota fiscal, ligado ao orçamento.',
+      'Tem também o Espelho, para conferir a nota antes de enviar.',
+      'Depois de emitida, aparecem Nota nº, XML e Controle de entrega. Se ganhamos só parte, a nota sai só com os itens ganhos.'
+    ]
+  },
+  {
     id: '2026-12-18-f',
     data: '2026-12-18',
     titulo: 'Preços ganhos com MARCA + orçamento de escola',
@@ -75116,7 +75143,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '18/12/2026 15:25';
+const SISTEMA_VERSAO = '21/12/2026 06:30';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
