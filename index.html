@@ -25417,7 +25417,7 @@ function orcHtmlDoPdf(id){
 /* Ajusta o HTML pro gerador de PDF do servidor, que não entende flexbox:
    o cabeçalho vira tabela, a linha de assinatura ganha a escrita por cima
    e, logo abaixo, o lugar marcado pro carimbo digital. */
-function orcHtmlParaAssinar(html, imagemAssinatura){
+function orcHtmlParaAssinar(html, imagemAssinatura, margem){
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('script').forEach(s=>s.remove());
 
@@ -25431,12 +25431,15 @@ function orcHtmlParaAssinar(html, imagemAssinatura){
     t.innerHTML = `<tr>${img ? `<td width="78" valign="middle"><img src="${img.getAttribute('src')}" width="64" height="64"></td>` : ''}<td valign="middle"></td></tr>`;
     const alvo = t.querySelector('td:last-child');
     resto.forEach(el=>alvo.appendChild(el));
+    /* a proposta põe borda em toda célula de tabela: no cabeçalho não */
+    if(cab.classList.contains('topo')) t.querySelectorAll('td').forEach(td=>td.setAttribute('style', 'border:0;'));
     cab.replaceWith(t);
   }
 
   /* o gerador do servidor some com o bloco inteiro que tem display:flex */
   doc.querySelectorAll('style').forEach(st=>{
-    st.textContent = st.textContent.replace(/display\s*:\s*flex/g, 'display:block');
+    st.textContent = st.textContent.replace(/@media screen\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '')
+      .replace(/display\s*:\s*flex/g, 'display:block');
   });
 
   /* tabela de itens: sem largura nas colunas, o gerador divide igual e o
@@ -25445,11 +25448,14 @@ function orcHtmlParaAssinar(html, imagemAssinatura){
     const ths = [...t.querySelectorAll('thead th')];
     const iProd = ths.findIndex(th=>/produto/i.test(th.textContent));
     if(iProd >= 0 && !ths[iProd].getAttribute('width') && !/width/.test(ths[iProd].getAttribute('style')||'')){
-      ths[iProd].setAttribute('width', '42%');
+      /* na proposta as outras colunas têm largura fixa: o produto fica com o resto da folha */
+      const fixas = ths.some(th=>/width/.test(th.getAttribute('style')||''));
+      ths[iProd].setAttribute('width', fixas ? '53%' : '42%');
+      if(fixas) ths[0].setAttribute('style', 'width:42px;');
     }
   });
 
-  const linha = doc.querySelector('.rodape-assinatura .linha, .assin .risco');
+  const linha = doc.querySelector('.rodape-assinatura .linha, .assin .risco, .ass .linha');
   const bloco = linha ? linha.parentElement : null;
   /* três colunas: a do meio é a linha. Tabela com largura fixa o gerador
      ignora e estica na página toda */
@@ -25487,6 +25493,8 @@ function orcHtmlParaAssinar(html, imagemAssinatura){
     caixa.innerHTML = '<tr><td style="border:0;padding:0;background:none;"></td></tr>';
     bloco.replaceWith(caixa);
     caixa.querySelector('td').appendChild(bloco);
+    /* "não partir" dentro da tabela derruba o gerador (a tabela já não parte) */
+    if(bloco.classList.contains('ass')) bloco.setAttribute('style', (bloco.getAttribute('style')||'') + ';page-break-inside:auto;');
   }
 
   /* "sem assinar cabe tudo numa folha; assinado ocupa mais espaço"
@@ -25506,7 +25514,7 @@ function orcHtmlParaAssinar(html, imagemAssinatura){
   const estilo = doc.createElement('style');
   /* margem e entrelinha do navegador: o gerador, por conta própria, usa
      mais das duas, e uma página do navegador virava duas aqui */
-  estilo.textContent = '@page{ size:a4; margin:0.9cm 1.1cm; } body{ padding:0; margin:0; line-height:1.18; }'
+  estilo.textContent = '@page{ size:a4; margin:' + (margem || '0.9cm 1.1cm') + '; } body{ padding:0; margin:0; line-height:1.18; }'
     + ' td, th{ line-height:1.15; } p{ margin-top:4pt; margin-bottom:4pt; }'
     + ' .rodape-assinatura{ margin-top:14pt; } .assin{ margin-top:8pt; }';
   doc.querySelectorAll('body').forEach(bd=>{
@@ -25518,7 +25526,7 @@ function orcHtmlParaAssinar(html, imagemAssinatura){
 
 let ORC_ASSINANDO = false;
 let ASSINATURA_JA_PERGUNTOU = false;
-async function gerarPdfOrcamentoAssinado(id){
+async function gerarPdfOrcamentoAssinado(id, escrita = true){
   if(ORC_ASSINANDO) return;
   const orcamento = STATE.orcamentos.find(o=>o.id===id);
   if(!orcamento) return;
@@ -25528,13 +25536,13 @@ async function gerarPdfOrcamentoAssinado(id){
     return;
   }
   /* primeira vez sem a foto da assinatura: oferece escolher agora */
-  if(!(STATE.config && STATE.config.assinaturaImagem) && !ASSINATURA_JA_PERGUNTOU){
+  if(escrita && !(STATE.config && STATE.config.assinaturaImagem) && !ASSINATURA_JA_PERGUNTOU){
     ASSINATURA_JA_PERGUNTOU = true;
     assinaturaAbrirConfig(()=>gerarPdfOrcamentoAssinado(id));
     return;
   }
   const cliente = STATE.clientes.find(c=>c.id===orcamento.clienteId);
-  const html = orcHtmlParaAssinar(orcHtmlDoPdf(id), assinaturaEscritaImagem());
+  const html = orcHtmlParaAssinar(orcHtmlDoPdf(id), escrita ? assinaturaEscritaImagem() : '');
   ORC_ASSINANDO = true;
   const fecharCarregando = nfeCarregando('Assinando com o certificado digital…');
   try{
@@ -25543,7 +25551,7 @@ async function gerarPdfOrcamentoAssinado(id){
     finally{ fecharCarregando(); }
     if(!r || !r.pdf) throw new Error('O servidor não devolveu o PDF.');
     /* guarda o PDF assinado pra baixar de novo com a mesma data (27/11/2026) */
-    assinadoGuardar(orcamento, r.pdf).then(()=>{ try{ if(typeof renderListaOrcamentos === 'function') renderListaOrcamentos(); }catch(e){} });
+    assinadoGuardar(orcamento, r.pdf).then(()=>{ try{ licPapeisAtualiza(orcamento.licitacaoId); }catch(e){} try{ if(typeof renderListaOrcamentos === 'function') renderListaOrcamentos(); }catch(e){} });
     const nome = `Orcamento${orcamento.numero!=null ? ' N ' + orcamento.numero : ''} - ${(cliente ? cliente.nome : '').replace(/[\\/:*?"<>|]/g, '')} - assinado`.trim();
     nfeMostrarArquivos({
       titulo: 'Orçamento assinado',
@@ -46742,6 +46750,7 @@ function licCartaoProposta(l){
         <div style="font-size:11.5px;color:var(--ink-faint);margin-top:-4px;" data-lic-lucro>${licEtapaEhGanha(l.etapa) && licTemCustoReal(l) ? `<b style="color:${t.lucro>=0?'var(--positive)':'var(--negative)'};">lucro real ${fmtMoney(t.lucro)}</b>` : `lucro ${fmtMoney(t.lucro)}`}</div>
         ${l.etapa==='proposta' ? `<button class="btn btn-sm btn-primary" onclick="licMarcarEnviada('${l.id}')">✈ Já enviei — marcar como enviada</button>
             <button class="btn btn-sm" onclick="licAbrir('${l.id}','proposta')">Abrir proposta →</button>
+            <button class="btn btn-sm" onclick="licAbrirPapeis('${l.id}')">✍️ Baixar assinado ou sem assinar</button>
             <button class="btn btn-sm" onclick="licVoltarEtapa('${l.id}','precificacao')">‹ Voltar</button>
             <button class="btn btn-sm" onclick="licDesistir('${l.id}')">✕ Não vamos participar</button>` : ''}
         ${l.etapa==='enviada' && licPedacosDoLink(l.numeroControlePNCP || l.linkPncp || '') ? `<button class="btn btn-sm" onclick="licBuscarResultados([licAchar('${l.id}')], false)" title="Busca no PNCP quem ganhou e por quanto">🔄 Ver resultado</button>` : ''}
@@ -52417,6 +52426,21 @@ function licCorrigirDescricoesPeloEdital(l){
   });
 }
 function licItemNoEdital(l, n){ return (l.itens||[]).find(it=>Number(it.numero) === Number(n)); }
+/* 28/12/2026: "eu clico em tirar e ele fecha, tenho que abrir de novo". O
+   quadro só nascia aberto se faltasse decidir algum item; com tudo decidido,
+   cada clique redesenhava a tela e fechava. Agora vale o que ela deixou. */
+const LIC_ESCOLHA_ABERTA = {};
+function licRedesenharNoLugar(){
+  const acha = ()=>document.getElementById('lic-escolha-itens');
+  const rola = el=>{ for(let e = el && el.parentElement; e; e = e.parentElement){
+    if(e.scrollHeight > e.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e; }
+    return document.scrollingElement || document.documentElement; };
+  const caixa = document.getElementById('licitacoes-content'), sc = rola(caixa);
+  const antes = acha() ? acha().getBoundingClientRect().top : null, topo = sc.scrollTop;
+  renderPortalLicitacoes();
+  if(antes === null || !acha()){ sc.scrollTop = topo; return; }
+  sc.scrollTop += acha().getBoundingClientRect().top - antes;
+}
 function licEscolhaItensHtml(l){
   const ed = licItensEdital(l);
   const temLink = !!licPedacosDoLink(l.numeroControlePNCP || l.linkPncp || '');
@@ -52447,7 +52471,8 @@ function licEscolhaItensHtml(l){
     : '✏️ Itens digitados / já na precificação.';
   const nPart = ed.filter(x=>licItemNoEdital(l, x.n)).length, nNao = ed.filter(x=>nao.has(x.n) && !licItemNoEdital(l, x.n)).length;
   const falta = ed.length - nPart - nNao;
-  return `<details class="card" ${falta ? 'open' : ''} id="lic-escolha-itens">
+  const aberto = l.id in LIC_ESCOLHA_ABERTA ? LIC_ESCOLHA_ABERTA[l.id] : falta > 0;
+  return `<details class="card" ${aberto ? 'open' : ''} id="lic-escolha-itens" ontoggle="LIC_ESCOLHA_ABERTA['${l.id}']=this.open">
     <summary style="cursor:pointer;font-weight:700;font-size:15px;">Itens do edital — escolha de quais vai participar
       <span class="help-text" style="margin:0 0 0 8px;font-weight:400;">${ed.length} itens · ✓ ${nPart} participando · ✕ ${nNao} sem interesse${falta ? ` · <b style="color:var(--warning);">${falta} sem decidir</b>` : ''}</span></summary>
     <div class="help-text" style="margin:8px 0 0;">${rotFonte}</div>
@@ -52491,7 +52516,7 @@ function licParticiparItem(id, n){
     delete l.itensGuardados[Number(n)];
     l.itensNaoParticipa = (l.itensNaoParticipa||[]).filter(v=>Number(v) !== Number(n));
     licRegistrar(l, `Item ${n} do edital: vou participar.`);
-    saveState(); renderPortalLicitacoes(); return;
+    saveState(); licRedesenharNoLugar(); return;
   }
   const x = licItensEdital(l).find(e=>e.n === Number(n)); if(!x) return;
   licNovoItem(id, true);
@@ -52500,7 +52525,7 @@ function licParticiparItem(id, n){
     unidade: licUnidadeLimpa(x.unidade) || 'UND', qtd: x.qtd || 1, teto: x.valorTotal || 0 });
   l.itensNaoParticipa = (l.itensNaoParticipa||[]).filter(v=>Number(v) !== Number(n));
   licRegistrar(l, `Item ${x.n} do edital: vou participar.`);
-  saveState(); renderPortalLicitacoes();
+  saveState(); licRedesenharNoLugar();
 }
 function licNaoParticiparItem(id, n){
   const l = licAchar(id); if(!l) return;
@@ -52512,7 +52537,7 @@ function licNaoParticiparItem(id, n){
     a.itens = (a.itens||[]).filter(x=>Number(x.numero) !== Number(n));
     a.itensNaoParticipa = [...new Set([...(a.itensNaoParticipa||[]).map(Number), Number(n)])];
     licRegistrar(a, `Item ${n} do edital: não tenho interesse.`);
-    saveState(); renderPortalLicitacoes();
+    saveState(); licRedesenharNoLugar();
   };
   if(it && (licNumDireto(it.custo) > 0 || licNumDireto(it.precoUnit) > 0 || it.marca))
     confirmAction('Não participar do item ' + n, `O item ${n} já tem custo/preço/marca na precificação. Tirar ele da precificação e da proposta?`, fazer, 'Tirar');
@@ -52521,7 +52546,7 @@ function licNaoParticiparItem(id, n){
 function licVoltarItemEdital(id, n){
   const l = licAchar(id); if(!l) return;
   l.itensNaoParticipa = (l.itensNaoParticipa||[]).filter(v=>Number(v) !== Number(n));
-  saveState(); renderPortalLicitacoes();
+  saveState(); licRedesenharNoLugar();
 }
 /* itens que já estavam na precificação com o número da POSIÇÃO: acha o número
    do edital pela descrição (uma vez por dispensa). O que não achar fica marcado. */
@@ -53124,7 +53149,13 @@ function licTelaProposta(l){
     </div>
 
     <div class="card">
-      <h3 style="margin-top:0;">5 · A pasta para enviar</h3>
+      <h3 style="margin-top:0;">5 · Baixar assinado ou sem assinar</h3>
+      <p class="help-text">Mudou preço, prazo ou item? Clique antes em <b>Atualizar o orçamento</b>, no passo 3.</p>
+      ${licPapeisHtml(l)}
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">6 · A pasta para enviar</h3>
       <p class="help-text">Só aqui, depois da proposta pronta. Baixa tudo junto: proposta + documentos.</p>
       ${orc ? `<div class="lic-doc ok"><div><b>Proposta ${escapeHtml(pc.numero||l.numero||'')}.pdf</b><small>modelo de órgão público</small></div><span style="color:var(--positive);">✓</span></div>` : ''}
       ${licDocs().filter(d=>d.arquivo).map(d=>`<div class="lic-doc ok">
@@ -53137,7 +53168,7 @@ function licTelaProposta(l){
           <button class="btn" onclick="licResultado('${l.id}','ganhou_parcial')" title="Ganhamos alguns itens e perdemos outros">🏆 Em parte</button>
           <button class="btn" onclick="licResultado('${l.id}','perdeu')">Perdemos</button>`:''}
       </div>
-      <div class="help-text" style="margin-top:8px;">Você assina digital, envia pelo e-mail ou pela plataforma, e marca aqui que enviou. A partir daí o sistema conta os dias aguardando o retorno.</div>
+      <div class="help-text" style="margin-top:8px;">Baixe os documentos assinados no passo 5, envie pelo e-mail ou pela plataforma, e marca aqui que enviou. A partir daí o sistema conta os dias aguardando o retorno.</div>
     </div>
   `;
 }
@@ -53257,6 +53288,169 @@ function licGerarProposta(id){
   showToast(`Orçamento nº ${orc.numero} pronto — abrindo o PDF.`
     + (lemb && env ? ` Enviar até ${env.quando.toLocaleDateString('pt-BR')}.` : ''),'success');
   setTimeout(()=>{ try{ gerarPdfOrcamento(orc.id); }catch(e){ console.error(e); } }, 150);
+}
+
+/* =========================================================
+   BAIXAR ASSINADO OU SEM ASSINAR (28/12/2026)
+   "quero ter a opção de baixar ele assinado e a opção de baixar sem estar
+   assinado digitalmente. E também ter aquela assinatura da Júlia."
+   Uma marcação (a escrita da Júlia em cima da linha) e dois botões por
+   documento. O digital usa o mesmo servidor do orçamento assinado.
+   ========================================================= */
+function licComEscrita(){ return !(STATE.config && STATE.config.licSemEscrita); }
+function licTrocarEscrita(com){
+  STATE.config = STATE.config || {};
+  STATE.config.licSemEscrita = !com; saveState();
+  document.querySelectorAll('[data-escrita-julia]').forEach(c=>{ c.checked = com; });
+}
+function licLocalDecl(){ const E = dadosProposta(); return (E.cidade||'Rio Verde') + '/' + (E.estado||'GO'); }
+function licPapeisHtml(l){
+  const orc = l.orcamentoId ? (STATE.orcamentos||[]).find(o=>o.id===l.orcamentoId) : null;
+  const sug = licDeclaracoesSugeridas(l), modelos = licModelosDeclaracao(l);
+  const bts = p=>`<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+      <button type="button" class="btn btn-sm btn-primary" data-papel-digital="${p}" onclick="licPapelDigital('${l.id}','${p}')">🔏 Baixar assinado digital</button>
+      <button type="button" class="btn btn-sm" data-papel-comum="${p}" onclick="licPapelComum('${l.id}','${p}')">⬇ Baixar sem assinatura digital</button></div>`;
+  const linha = (p, titulo, sub, extra)=>`<div class="lic-doc"><div><b>${escapeHtml(titulo)}</b><small>${sub}</small>${extra||''}</div>${bts(p)}</div>`;
+  return `<div data-lic-papeis="${l.id}">
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:14px;margin:4px 0 10px;">
+      <input type="checkbox" data-escrita-julia ${licComEscrita() ? 'checked' : ''} onchange="licTrocarEscrita(this.checked)" style="width:auto;">
+      ✍️ Com a assinatura escrita da Júlia <button type="button" class="btn btn-sm" onclick="event.preventDefault();assinaturaAbrirConfig()">Ver ou trocar</button></label>
+    ${orc ? linha('proposta', 'Proposta', `orçamento nº ${orc.numero}`, orc.assinado
+        ? `<div style="margin-top:4px;"><button type="button" class="btn btn-sm" onclick="orcBaixarAssinado('${orc.id}')" title="O mesmo arquivo, com a data original">⬇ O já assinado em ${escapeHtml(assinadoDataCurta(orc.assinado.em))}</button></div>` : '')
+      : `<div class="lic-doc aviso"><div><b>Proposta</b><small>ainda não foi gerada</small></div>
+          <button type="button" class="btn btn-sm" onclick="licPapelGerarProposta('${l.id}')">📄 Gerar a proposta</button></div>`}
+    ${linha('unificada', 'Declaração Unificada', 'todas as declarações num arquivo só')}
+    <details><summary class="help-text" style="cursor:pointer;">O edital pede declaração separada? Uma por arquivo</summary>
+      ${modelos.map(m=>linha('d:' + m.id, m.titulo, sug[m.id] ? 'este edital pede' : 'não vi o edital pedir')).join('')}</details>
+    <div class="help-text" style="margin-top:8px;">O digital usa o certificado da empresa e baixa o PDF pronto. O sem assinatura digital abre a janela de impressão: escolha “Salvar como PDF”.
+      Certidões não entram aqui: já vêm assinadas pelo órgão que emite.</div>
+  </div>`;
+}
+function licPapeisAtualiza(id){
+  const l = id && licAchar(id); if(!l) return;
+  document.querySelectorAll('[data-lic-papeis]').forEach(el=>{
+    if(el.dataset.licPapeis !== String(id)) return;
+    const aberto = !!el.querySelector('details[open]');
+    el.outerHTML = licPapeisHtml(l);
+    if(aberto) document.querySelectorAll('[data-lic-papeis] details').forEach(d=>{ d.open = true; });
+  });
+}
+function licPapelGerarProposta(id){
+  document.getElementById('modal-lic-papeis')?.remove();
+  if(licTela !== 'proposta' || licAberta !== id) licAbrir(id, 'proposta');
+  licGerarProposta(id);
+}
+function licAbrirPapeis(id){
+  const l = licAchar(id); if(!l) return;
+  document.getElementById('modal-lic-papeis')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal-overlay open'; m.id = 'modal-lic-papeis';
+  m.innerHTML = `<div class="modal-box" style="max-width:min(760px,95vw);max-height:90vh;overflow-y:auto;">
+      <h3 style="margin-top:0;">Baixar assinado ou sem assinar</h3>
+      <p class="help-text" style="margin-top:0;">${escapeHtml(String(l.objeto||l.orgao||'').slice(0,140))}</p>
+      ${licPapeisHtml(l)}
+      <div class="modal-actions"><button class="btn" onclick="this.closest('.modal-overlay').remove()">Fechar</button></div></div>`;
+  document.body.appendChild(m);
+}
+/* o HTML de cada papel, sem abrir janela. Vazio = falta algo (a tela já avisou) */
+function licPapelMontar(l, papel){
+  if(papel === 'proposta'){
+    const orc = (STATE.orcamentos||[]).find(o=>o.id===l.orcamentoId);
+    if(!orc){ showToast('Gere a proposta primeiro.','error'); return null; }
+    return { html: orcHtmlDoPdf(orc.id), orc, titulo:'Proposta', imprimeSozinho:true };
+  }
+  if(!licRepresentanteCompleto()){
+    showToast('Falta o representante legal — quem assina as declarações. Preencha uma vez e fica salvo.','error');
+    licAbrirRepresentante(); return null;
+  }
+  const proc = (l.propostaCampos && l.propostaCampos.numero) || l.numero || '';
+  if(papel === 'unificada'){
+    return { html: licDeclaracaoUnificadaHtml(l, licLocalDecl().replace('/', ' - ')), titulo:'Declaração Unificada', margem:'1.6cm 2cm',
+      nome:('Declaração Unificada' + (proc ? ' - ' + proc : '')).replace(/[\\/:*?"<>|]/g,'-') };
+  }
+  const modelo = licModelosDeclaracao(l).find(m=>'d:' + m.id === papel);
+  if(!modelo) return null;
+  let html = '';
+  const original = window.open;
+  window.open = ()=>({ document:{ write(t){ html += t; }, close(){} }, print(){}, focus(){}, close(){} });
+  try{ licGerarUmaDeclaracao(l.id, modelo.id, licLocalDecl()); }finally{ window.open = original; }
+  return html ? { html, titulo:modelo.titulo, margem:'1.4cm 1.6cm', nome:licNomeArquivoDecl(modelo, proc) } : null;
+}
+/* a escrita da Júlia só em cima da linha de quem é a Júlia */
+function licEscritaCombina(papel){
+  return papel === 'proposta' || /j[uú]lia/i.test((licRepresentante()||{}).nome || '');
+}
+function licEscolherEscrita(papel, seguir){
+  if(!licComEscrita()) return seguir(false);
+  if(!licEscritaCombina(papel)){
+    confirmAction('A declaração não está no nome da Júlia',
+      `Quem assina as declarações é ${(licRepresentante()||{}).nome || 'outra pessoa'}. Vou baixar sem a assinatura escrita da Júlia. Continuar?`,
+      ()=>seguir(false), 'Continuar');
+    return;
+  }
+  if(!(STATE.config && STATE.config.assinaturaImagem) && !ASSINATURA_JA_PERGUNTOU){
+    ASSINATURA_JA_PERGUNTOU = true;
+    assinaturaAbrirConfig(()=>{ licPapeisAtualiza(licAberta); seguir(true); });
+    return;
+  }
+  seguir(true);
+}
+/* a escrita em cima da linha, no papel que sai pela impressora/Salvar como PDF */
+function licPorEscrita(html, img){
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const linha = doc.querySelector('.rodape-assinatura .linha, .assin .risco, .ass .linha');
+  if(!linha || !img) return html;
+  const prop = Number(STATE.config && STATE.config.assinaturaImagem && STATE.config.assinaturaProporcao) || (240/46);
+  let w = 240, h = Math.round(240 / prop);
+  if(h > 58){ h = 58; w = Math.round(58 * prop); }
+  const d = doc.createElement('div');
+  d.setAttribute('style', 'text-align:center;margin:0;padding:0;line-height:0;');
+  d.innerHTML = `<img data-escrita="1" src="${img}" width="${w}" height="${h}" style="display:block;margin:0 auto 2px;width:${w}px;height:${h}px;border-radius:0;">`;
+  linha.style.marginTop = '0';
+  linha.parentElement.insertBefore(d, linha);
+  /* o espaço em branco pra assinar à caneta não precisa mais */
+  if(linha.closest('.ass')){ linha.closest('.ass').style.marginTop = '12px'; const ld = doc.querySelector('.fecho .ld'); if(ld) ld.style.marginBottom = '16px'; }
+  else if(linha.closest('.assin')) linha.closest('.assin').style.marginTop = '8px';
+  else linha.parentElement.style.marginTop = '14px';
+  return '<!DOCTYPE html>' + doc.documentElement.outerHTML;
+}
+function licPapelComum(id, papel){
+  const l = licAchar(id); if(!l) return;
+  licEscolherEscrita(papel, com=>{
+    const p = licPapelMontar(l, papel); if(!p) return;
+    const janela = window.open('', '_blank');
+    if(!janela){ showToast('O navegador bloqueou a janela. Libere os pop-ups para este site.','error'); return; }
+    janela.document.write(com ? licPorEscrita(p.html, assinaturaEscritaImagem()) : p.html);
+    janela.document.close();
+    if(!p.imprimeSozinho) setTimeout(()=>{ try{ janela.print(); }catch(e){} }, 400);
+  });
+}
+function licPapelDigital(id, papel){
+  const l = licAchar(id); if(!l) return;
+  licEscolherEscrita(papel, async com=>{
+    if(papel === 'proposta'){
+      const orc = (STATE.orcamentos||[]).find(o=>o.id===l.orcamentoId);
+      if(!orc){ showToast('Gere a proposta primeiro.','error'); return; }
+      await gerarPdfOrcamentoAssinado(orc.id, com); return;
+    }
+    if(ORC_ASSINANDO) return;
+    if(!(await nfeConfiguradoComNuvem())){
+      showToast('Configure o servidor de nota fiscal antes: é ele que guarda o certificado.', 'error'); abrirConfigNfe(); return;
+    }
+    const p = licPapelMontar(l, papel); if(!p) return;
+    ORC_ASSINANDO = true;
+    const fechar = nfeCarregando('Assinando com o certificado digital…');
+    try{
+      const r = await nfeChamar('/assinar-orcamento', { html: orcHtmlParaAssinar(p.html, com ? assinaturaEscritaImagem() : '', p.margem) });
+      fechar();
+      if(!r || !r.pdf) throw new Error('O servidor não devolveu o PDF.');
+      nfeMostrarArquivos({ titulo:'Documento assinado', subtitulo:'Assinado com o certificado digital da empresa (ICP-Brasil)',
+        sucesso:true, pdfBlob:r.pdf, nomeArquivo: p.nome + ' - assinado',
+        linhas:[['Documento', p.titulo], ['Conferir a assinatura', 'validar.iti.gov.br']] });
+      licRegistrar(l, `${p.titulo}: assinada com o certificado digital.`); saveState();
+    }catch(e){ showToast('Não consegui assinar: ' + String(e && e.message || e), 'error'); }
+    finally{ fechar(); ORC_ASSINANDO = false; }
+  });
 }
 
 async function licBaixarPasta(id){
@@ -61594,6 +61788,16 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-28-a',
+    data: '2026-12-28',
+    titulo: 'Licitações: baixar assinado ou sem assinar, e a lista de itens que não fecha mais',
+    itens: [
+      'Em Prontas pra enviar, clique em Baixar assinado ou sem assinar. A proposta e cada declaração têm os dois botões: com a assinatura digital ou sem ela.',
+      'A marcação Com a assinatura escrita da Júlia vale para os dois jeitos. Desmarque quando não quiser.',
+      'Na Precificação, tirar um item do edital não fecha mais a lista nem volta a tela para o início.'
+    ]
+  },
   {
     id: '2026-12-27-a',
     data: '2026-12-27',
@@ -75519,7 +75723,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '27/12/2026 23:51';
+const SISTEMA_VERSAO = '28/12/2026 00:39';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
