@@ -47275,7 +47275,8 @@ let licProdutoAberto = null;
 const PRC_BASE = 'https://raw.githubusercontent.com/mizuvendas/mizu-erp/precos-dados/precos/';
 const PRC_MOD = { 8:'Dispensa', 6:'Pregão eletrônico', 7:'Pregão presencial' };
 const PRC = { indice:null, arquivos:{}, carregando:false, erro:'', semBase:false, feitos:0, total:0,
-  q:'', mod:'todas', meses:12, ordem:'parecido', limite:300, ultimos:[] };
+  q:'', mod:'todas', meses:12, ordem:'parecido', limite:300, ultimos:[],
+  modo:'comum', fora:{}, produto:'', ped:null };
 
 /* 18/12/2026 — MARCA. "a marca é importante pra nós". O PNCP não tem marca;
    a Pesquisa de Preços do Compras.gov.br tem. Ela bloqueia o navegador, então
@@ -47301,14 +47302,14 @@ async function prcmIndice(){
 /* tipos de produto cujo NOME tem alguma das palavras digitadas (no máx. 40,
    os que têm mais compras primeiro) */
 function prcmTiposPara(t){
-  return PRCM.nomes.filter(p=>t.pos.some(w=>p.h.indexOf(' ' + w) >= 0))
+  return PRCM.nomes.filter(p=>t.pos.some(w=>prcTem(p.h, w) >= 0))
     .sort((a,b)=>{
-      const ta = t.pos.filter(w=>a.h.indexOf(' ' + w) >= 0).length, tb = t.pos.filter(w=>b.h.indexOf(' ' + w) >= 0).length;
+      const ta = t.pos.filter(w=>prcTem(a.h, w) >= 0).length, tb = t.pos.filter(w=>prcTem(b.h, w) >= 0).length;
       return tb - ta || b.n - a.n;
     }).slice(0, 40);
 }
 async function prcmPreparar(q){
-  const t = prcTermos(q);
+  const t = prcTermosTela(q);
   if(!t.pos.length) return;
   await prcmIndice();
   if(!PRCM.indice) return;
@@ -47360,7 +47361,323 @@ function prcTermos(q){
     const tira = p.charAt(0) === '-';
     prcPalavras(tira ? p.slice(1) : p).forEach(w=>(tira ? neg : pos).push(w));
   });
-  return { pos, neg };
+  /* 27/12/2026: "armário DE aço" não achava "armário aço" */
+  const uteis = pos.filter(w=>!PRC_LIGACAO.test(w));
+  return { pos: uteis.length ? uteis : pos, neg };
+}
+const PRC_LIGACAO = /^(de|da|do|das|dos|com|c|para|p|por|em|no|na|nos|nas|e|ou|a|o|as|os|um|uma|ao|aos)$/;
+/* onde a palavra começa no texto (-1 = não tem). Número é exato: 26 não traz
+   260, mas traz "26mm"; "30m" acha também "30 m" e "30 metros". */
+function prcTem(h, w){
+  if(!/^\d/.test(w)) return h.indexOf(' ' + w);
+  if(/^\d+$/.test(w)){
+    let i = -1;
+    while((i = h.indexOf(' ' + w, i + 1)) >= 0) if(!/\d/.test(h.charAt(i + 1 + w.length))) return i;
+    return -1;
+  }
+  const i = h.indexOf(' ' + w);
+  if(i >= 0) return i;
+  const m = w.match(/^(\d+)([a-z]+)$/);
+  if(!m) return -1;
+  let k = h.indexOf(' ' + m[1] + ' ' + m[2] + ' ');
+  if(k < 0 && PRC_EXTENSO[m[2]]) k = h.indexOf(' ' + m[1] + ' ' + PRC_EXTENSO[m[2]]);
+  return k;
+}
+const PRC_EXTENSO = { m:'metro', l:'litro', g:'grama', w:'watt', v:'volt', kg:'quilo', cm:'centimetro' };
+
+/* =========================================================
+   PESQUISA DETALHADA (27/12/2026)
+   "copiar um texto e colar lá e ele já vai procurar informações que bate
+   e vai colocar colorido na parte que bate". O MESMO leitor (prcFatos) lê
+   o texto colado e a descrição de cada item ganho, e transforma os números
+   em fatos comparáveis: 1,66 m = 166 cm, "três prateleiras" = "03
+   prateleiras". Verde = bate; vermelho = o órgão escreveu outra coisa;
+   cinza = o órgão não escreveu. São regras, não IA: custo zero.
+   (sem lookbehind nas expressões: iPhone antigo quebraria a página toda)
+   ========================================================= */
+function prcNorm(s){
+  return String(s||'').replace(/[^\x00-\x7f]/g, c=>c.normalize('NFD').charAt(0)).toLowerCase();
+}
+const PRC_NUM = '(\\d+(?:[.,]\\d+)*)';
+const PRC_EXT = { um:1, uma:1, dois:2, duas:2, tres:3, quatro:4, cinco:5, seis:6, sete:7, oito:8, nove:9, dez:10, onze:11, doze:12,
+  simples:1, dupla:2, duplo:2, tripla:3, triplo:3 };
+const PRC_CONTA = '(prateleira|porta|gaveta|gancho|boca|queimador|cuba|velocidade|funcao|funcoe|funcoes|lugar|lugare|assento|nicho|folha|rolo|camada|dobra|roda|rodizio|bandeja|grelha|divisoria|compartimento|vao|vaos|resistencia|estagio|nivel|niveis|tomada|lamina|jarra|copo|peca|braco|degrau|prato|haste|disco|acessorio|programa|posicao|posicoes|helice|pa|via|bolso|furo|andar|andares|suporte|escaninho|cadeira|banco)s?';
+const PRC_UNID = [   /* [tipo, unidade escrita, vezes] */
+  ['gram','g\\s*\\/\\s*m',1], ['vol','(?:litros?|lts?|l)',1], ['vol','(?:ml|mililitros?)',0.001], ['pot','(?:kw|quilowatts?)',1000], ['pot','(?:watts?|w)',1],
+  ['cv','(?:cv|hp)',1], ['rpm','rpm',1], ['tempo','(?:minutos?|min)',1], ['tempo','horas?',60], ['peso','(?:kgs?|quilos?|kilos?)',1],
+  ['peso','(?:gramas?|grs?|g)',0.001], ['btu','btus?(?:\\/h)?',1], ['pol','(?:polegadas?|pol)',1], ['hz','hz',1], ['gb','gb',1], ['gb','tb',1000], ['db','db',1]
+].map(u=>[u[0], new RegExp(PRC_NUM + '\\s*' + u[1] + (u[0] === 'gram' ? '' : '(?![a-z0-9\\/²³]*[a-z0-9²³])'), 'g'), u[2]]);
+const PRC_MED = '(mm|cm|metros?|mts?|m)(?![a-z0-9²³])';
+const PRC_ROT = '(?:(?:altura|alt|largura|larg|profundidade|prof|comprimento|comp|diametro|diam|[alpch])(?![a-z])\\.?\\s*(?:de\\s*)?[:=]?\\s*)?';
+const PRC_LADO = PRC_ROT + '\\d+(?:[.,]\\d+)?\\s*(?:' + PRC_MED + ')?\\s*(?:\\(?' + '(?:altura|alt|largura|larg|profundidade|prof|comprimento|comp|[alpch])(?![a-z])\\.?\\)?\\s*)?';
+const PRC_RE = {
+  volt2: /(\d{3})\s*(?:v|volts?)?\s*(?:\/|-|ou|e|a)\s*(\d{3})\s*(?:volts?|v)(?![a-z0-9])/g,
+  volt1: /(\d{3})\s*(?:volts?|v)(?![a-z0-9])/g,
+  volt0: /(110|115|127)\s*[\/-]\s*(220)(?!\d)/g,
+  volt3: /(?:voltagem|tensao)\s*[:=]?\s*(?:de\s*)?(\d{3})(?!\d)/g,
+  bivolt: /bi-?\s?volt/g,
+  temp2: /(\d{2,3})\s*(?:[°º]\s*c?|graus)?\s*(?:a|ate|e|-|\/)\s*(\d{2,3})\s*(?:[°º]\s*c?|graus)(?![a-z0-9])/g,
+  temp1: /(\d{2,3})\s*(?:[°º]\s*c|graus)(?![a-z0-9])/g,
+  chapa: /(?:chapas?|ch)\.?\s*(?:de\s*)?(?:aco\s*)?(?:n[º°o.]*\s*)?[#:]?\s*(\d{2})(?![\d.,]*\d)/g,
+  em1: /(\d{1,2})\s*(?:em|x|in)\s*(?:1|um)(?![\d.,]*\d|[a-z])/g,
+  num: /(?:n[º°]|nro?\.?|numero|n\.)\s*(\d{1,4})(?![\d.,]*\d)/g,
+  conjunto: new RegExp(PRC_LADO + '(?:[x×*]\\s*' + PRC_LADO + '){1,3}(?!\\d)', 'g'),
+  lado: new RegExp('(\\d+(?:[.,]\\d+)?)\\s*(?:' + PRC_MED + ')?', 'g'),
+  nome: new RegExp('(altura|alt|largura|larg|profundidade|prof|comprimento|comp|diametro|diam|espessura|esp)(?![a-z])[\\s.:=()-]*(?:(?:minima|maxima|aproximada|total|interna|externa|de|do|da|no|minimo|maximo)[\\s:]*)*' + PRC_NUM + '\\s*(?:' + PRC_MED + ')?', 'g'),
+  nomeFim: new RegExp(PRC_NUM + '\\s*' + PRC_MED + '\\s*(?:de\\s+|\\(\\s*)(altura|largura|profundidade|comprimento|diametro|espessura)', 'g'),
+  solta: new RegExp(PRC_NUM + '\\s*' + PRC_MED, 'g'),
+  conta: new RegExp('(\\d{1,3}|' + Object.keys(PRC_EXT).join('|') + ')\\s*(?:\\([a-z\\s]{2,14}\\)\\s*)?(?:(?:amplas?|pequenas?|grandes?|novas?|diferentes)\\s+)?' + PRC_CONTA + '(?![a-z0-9])', 'g'),
+  contaFim: new RegExp(PRC_CONTA + '\\s*[:=]?\\s*(simples|duplas?|duplos?|triplas?|triplos?)(?![a-z])', 'g'),
+  contaDois: new RegExp(PRC_CONTA + '\\s*[:=]\\s*(\\d{1,3})(?![\\d.,]*\\d|\\s*(?:mm|cm|m|l|w|x)(?![a-z]))', 'g')
+};
+function prcValor(t, metro){
+  if(/^\d{1,3}(\.\d{3})+$/.test(t) && !metro) return Number(t.replace(/\./g,''));
+  if(/,/.test(t)) return Number(t.replace(/\./g,'').replace(',','.'));
+  return Number(t);
+}
+function prcCm(t, un){
+  const v = prcValor(t, un === 'm' || !un), dec = /[.,]/.test(t);
+  if(un === 'mm') return v / 10;
+  if(un === 'cm') return (dec && v < 3) ? v * 100 : v;    /* "1,66 cm" é erro de digitação */
+  if(un) return v * 100;
+  if(dec && v < 10) return v * 100;
+  return v >= 1000 ? v / 10 : v;
+}
+/* todos os números do texto que dão pra comparar, com a posição de cada um */
+function prcFatos(n){
+  const fatos = [], usado = new Uint8Array(n.length);
+  const varre = (re, fn)=>{
+    re.lastIndex = 0; let m;
+    while((m = re.exec(n))){
+      let ini = m.index, fim = m.index + m[0].length;
+      while(fim > ini && /[\s(]/.test(n.charAt(fim - 1))) fim--;
+      while(ini < fim && /\s/.test(n.charAt(ini))) ini++;
+      if(m[0] === ''){ re.lastIndex++; continue; }
+      const ant = n.charAt(ini - 1), meio = /\d/.test(n.charAt(ini)) ? /\d/.test(ant) || (/[.,]/.test(ant) && /\d/.test(n.charAt(ini - 2))) : /[a-z]/.test(ant);
+      let livre = !meio;
+      for(let i = ini; livre && i < fim; i++) if(usado[i]) livre = false;
+      const f = livre ? fn(m) : null;
+      if(!f){ re.lastIndex = m.index + 1; continue; }
+      usado.fill(1, ini, fim);
+      fatos.push(Object.assign(f, { ini, fim }));
+    }
+  };
+  const volt = v=>v >= 200 && v <= 240 ? 220 : v >= 100 && v <= 130 ? 110 : v === 380 ? 380 : 0;
+  varre(PRC_RE.bivolt, ()=>({ k:'volt', v:[110,220] }));
+  varre(PRC_RE.volt2, m=>{ const a = volt(+m[1]), b = volt(+m[2]); return a && b ? { k:'volt', v:[a,b] } : null; });
+  varre(PRC_RE.volt1, m=>volt(+m[1]) ? { k:'volt', v:[volt(+m[1])] } : null);
+  varre(PRC_RE.volt0, ()=>({ k:'volt', v:[110,220] }));
+  varre(PRC_RE.volt3, m=>volt(+m[1]) ? { k:'volt', v:[volt(+m[1])] } : null);
+  varre(PRC_RE.temp2, m=>+m[1] < +m[2] ? { k:'temp', v:[+m[1], +m[2]] } : null);
+  varre(PRC_RE.temp1, m=>({ k:'temp', v:[+m[1]] }));
+  varre(PRC_RE.chapa, m=>({ k:'chapa', v:[+m[1]] }));
+  varre(PRC_RE.em1, m=>+m[1] > 1 ? { k:'em1', v:[+m[1]] } : null);
+  varre(PRC_RE.conjunto, m=>{
+    if(/^\s*(ml|l|lts?|litros?|g|kg|w|un|und|unidades?|folhas?|rolos?)(?![a-z])/.test(n.slice(m.index + m[0].length))) return null;
+    const lados = []; let p; PRC_RE.lado.lastIndex = 0;
+    while((p = PRC_RE.lado.exec(m[0]))) lados.push([p[1], (p[2]||'').charAt(0) === 'm' && p[2] !== 'mm' ? 'm' : p[2] || '']);
+    if(lados.length < 2) return null;
+    const ult = lados[lados.length - 1][1];
+    const mm = !ult && lados.every(x=>!x[1]) && lados.some(x=>prcValor(x[0], true) >= 1000);
+    return { k:'med', nome:'', v:lados.map(x=>{
+      const dec = /[.,]/.test(x[0]) && prcValor(x[0], true) < 10;
+      return prcCm(x[0], x[1] || (mm ? 'mm' : dec && ult !== 'mm' ? 'm' : ult));
+    }) };
+  });
+  const sigla = x=>x.slice(0, 3) === 'esp' ? 'esp' : x.slice(0, 3);
+  const un = x=>!x ? '' : x === 'mm' || x === 'cm' ? x : 'm';
+  varre(PRC_RE.nomeFim, m=>({ k: sigla(m[3]) === 'esp' ? 'esp' : 'med', nome:sigla(m[3]), v:[prcCm(m[1], un(m[2]))] }));
+  varre(PRC_RE.nome, m=>({ k: sigla(m[1]) === 'esp' ? 'esp' : 'med', nome:sigla(m[1]), v:[prcCm(m[2], un(m[3]))] }));
+  PRC_UNID.forEach(u=>varre(u[1], m=>({ k:u[0], v:[prcValor(m[1]) * u[2]] })));
+  varre(PRC_RE.solta, m=>{ const v = prcCm(m[1], un(m[2])); return { k: v < 1 ? 'esp' : 'med', nome:'', v:[v] }; });
+  const conta = (nome, q)=>({ k:'n:' + prcRadical(nome.replace(/oe?s?$/, x=>/^funco|posico/.test(nome) ? 'ao' : x)), v:[PRC_EXT[q] || PRC_EXT[q.replace(/s$/,'')] || Number(q)] });
+  varre(PRC_RE.contaFim, m=>conta(m[1], m[2]));
+  varre(PRC_RE.contaDois, m=>conta(m[1], m[2]));
+  varre(PRC_RE.conta, m=>conta(m[2], m[1]));
+  varre(PRC_RE.num, m=>({ k:'num', v:[+m[1]] }));
+  return { fatos, usado };
+}
+const PRC_ENCHE = new RegExp('^(' + ('item|lote|descricao|descritivo|especificacao|especificacoe|tecnica|produto|material|cor|core|marca|modelo|similar|equivalente|superior|inferior|qualidade|otimo|otima|bom|boa|alto|alta|primeira|novo|nova|resistente|robusto|robusta|estrutura|minimo|minima|maximo|maxima|aproximadamente|aproximado|aproximada|medida|medindo|dimensao|dimensoe|altura|largura|profundidade|comprimento|diametro|espessura|capacidade|potencia|voltagem|tensao|funcao|funcoe|sistema|tipo|uso|unidade|und|pacote|quantidade|numero|garantia|mes|mese|ano|fabricante|acompanha|possui|possuir|contendo|contem|dever|devera|deve|devem|conforme|referencia|volt|watt|litro|minuto|entre|ate|total|cada|sendo|que|seu|sua|ser|sao|mais|meno|pelo|pela|tipo|modo|forma|ideal|excelente|sobre|sob|qual|aquisicao|valor|preco|fornecimento|ter|tem|partir|bem|muito|todo|toda|outro|outra|entrega|inmetro|linha|padrao|geral|diverso|diversa|sinal|abertura|manual|ajustavel|ajustavei|regulavel|regulavei|permite|composto|composta|confeccionado|confeccionada|fabricado|fabricada').split('|').join('|') + ')$');
+const PRC_IGUAIS = [['chave','fechadura'],['inox','inoxidavel'],['timer','temporizador'],['dourador','dourar','doura'],['geladeira','refrigerador'],['buffet','bufe'],['notebook','laptop'],['tv','televisor','televisao']];
+const PRC_CORES = { branco:1,branca:1,preto:2,preta:2,cinza:3,azul:4,vermelho:5,vermelha:5,verde:6,amarelo:7,amarela:7,marrom:8,bege:9,rosa:10,laranja:11,prata:12,prateado:12,prateada:12 };
+function prcRaiz(w){ return /\d/.test(w) || w.length <= 5 ? w : w.slice(0, w.length >= 8 ? -2 : -1); }
+function prcBatePalavra(tok, w){
+  return (PRC_IGUAIS.find(g=>g.indexOf(w) >= 0) || [w]).some(x=>{
+    if(/\d/.test(x)) return tok === x;
+    return tok.indexOf(prcRaiz(x)) === 0 && (x.length > 5 || tok.length <= x.length + 2);
+  });
+}
+function prcTokens(n){
+  const r = [], re = /[a-z0-9]+/g; let m, ant = '';
+  while((m = re.exec(n))){ r.push({ t:prcRadical(m[0]), ini:m.index, fim:m.index + m[0].length, sem: ant === 'sem' }); ant = m[0]; }
+  return r;
+}
+/* o texto colado vira: produto + lista de exigências */
+function prcPedido(texto){
+  const d = String(texto||'').normalize('NFC').replace(/^\s*(?:item|lote)?\s*(?:n[º°o.]*\s*)?\d+\s*[-–:.)]\s*(?=\D)/i, '');
+  if(PRC.ped && PRC.ped.d === d) return PRC.ped;
+  const n = prcNorm(d), lido = prcFatos(n), ex = [], vistos = {};
+  const por = e=>{ if(vistos[e.id]) return; vistos[e.id] = 1; ex.push(e); };
+  lido.fatos.forEach(f=>{
+    const antes = n.slice(Math.max(0, f.ini - 32), f.ini), dentro = n.slice(f.ini, f.fim), depois = n.slice(f.fim, f.fim + 24);
+    f.op = /minim|superior a/.test(dentro) || /(minim[oa]s?|pelo menos|a partir de|superior a|acima de|maior que)(\s+de)?\s*:?\s*$/.test(antes) || /^\s*\(?(ou (mais|superior|maior)|no minimo|minim[oa])/.test(depois) ? 'min'
+         : /maxim/.test(dentro) || /(\bate|maxim[oa]s?|inferior a|abaixo de|menor que)(\s+de)?\s*:?\s*$/.test(antes) || /^\s*\(?(ou (menos|inferior|menor)|no maximo|maxim[oa])/.test(depois) ? 'max' : '';
+    por({ id:f.k + (f.nome||'') + '|' + f.v.join('/'), fato:f, ini:f.ini,
+      rot:(f.op === 'min' ? 'mínimo ' : f.op === 'max' ? 'até ' : '') + d.slice(f.ini, f.fim).trim() });
+  });
+  const pal = prcTokens(n).filter(t=>!lido.usado[t.ini] && !PRC_LIGACAO.test(t.t) && t.t !== 'sem' && !PRC_ENCHE.test(t.t) && !/^\d+$/.test(t.t)
+    && (t.t.length >= 3 || t.t === 'tv' || (/\d/.test(t.t) && t.t.length >= 2)));
+  pal.forEach(t=>{
+    const orig = n.slice(t.ini, t.fim), cor = PRC_CORES[orig];
+    const g = PRC_IGUAIS.find(x=>x.indexOf(t.t) >= 0);
+    por({ id:(t.sem ? 'sem ' : '') + (cor ? 'cor' + cor : prcRaiz(g ? g[0] : t.t)), pal:t.t, cor, sem:t.sem, ini:t.ini, rot:(t.sem ? 'sem ' : '') + d.slice(t.ini, t.fim).toLowerCase() });
+  });
+  ex.sort((a,b)=>a.ini - b.ini);
+  const nome = ex.filter(e=>e.pal && !e.cor && !e.sem).slice(0, 3);
+  if(nome[0]) nome[0].produto = true;
+  PRC.ped = { d, nome, ex:ex.slice(0, 40) };
+  return PRC.ped;
+}
+/* 1 = bate, -1 = diferente, 0 = o órgão não escreveu */
+function prcCompara(e, lido, toks){
+  const res = (s, onde)=>({ s, onde:(onde||[]).map(x=>[x.ini, x.fim]) });
+  if(e.cor){
+    const cores = toks.filter(t=>t.cor), igual = cores.filter(t=>t.cor === e.cor);
+    return igual.length ? res(1, igual) : cores.length ? res(-1, cores) : res(0);
+  }
+  if(e.pal){
+    const tem = toks.filter(t=>prcBatePalavra(t.t, e.pal));
+    if(!tem.length) return res(0);
+    const certo = tem.filter(t=>!!t.sem === !!e.sem);
+    return certo.length ? res(1, certo) : res(-1, tem);
+  }
+  const f = e.fato, perto = (a, b, tol)=>f.op === 'min' ? a >= b * (1 - tol) : f.op === 'max' ? a <= b * (1 + tol) : Math.abs(a - b) <= b * tol + 1e-9;
+  const mesmos = lido.fatos.filter(x=>x.k === f.k);
+  if(!mesmos.length) return res(0);
+  if(f.k === 'volt'){ const c = mesmos.filter(x=>x.v.some(v=>f.v.indexOf(v) >= 0)); return c.length ? res(1, c) : res(-1, mesmos); }
+  if(f.k === 'temp'){
+    const c = mesmos.filter(x=>f.v.length === 2 ? (x.v.length === 2 ? x.v[0] <= f.v[0] && x.v[1] >= f.v[1] : x.v[0] >= f.v[1])
+      : x.v.length === 2 ? f.v[0] >= x.v[0] && f.v[0] <= x.v[1] : perto(x.v[0], f.v[0], 0));
+    return c.length ? res(1, c) : res(-1, mesmos);
+  }
+  if(f.k === 'med'){
+    if(f.v.length === 1){
+      const nomeados = f.nome ? mesmos.filter(x=>x.nome === f.nome) : [];
+      const alvo = nomeados.length ? nomeados : f.nome ? mesmos.filter(x=>!x.nome) : mesmos;
+      const c = alvo.filter(x=>x.v.some(v=>f.nome && !nomeados.length ? Math.abs(v - f.v[0]) <= f.v[0] * 0.02 : perto(v, f.v[0], 0.02)));
+      if(c.length) return res(1, c);
+      return nomeados.length || (!f.nome && alvo.length) || alvo.some(x=>x.v.length >= 3) ? res(-1, nomeados.length ? nomeados : alvo) : res(0);
+    }
+    const todas = []; mesmos.forEach(x=>x.v.forEach(v=>todas.push(v)));
+    const livres = todas.slice();
+    const achou = f.v.slice().sort((a,b)=>b - a).filter(q=>{ const i = livres.findIndex(v=>Math.abs(v - q) <= q * 0.02); if(i < 0) return false; livres.splice(i, 1); return true; }).length;
+    if(achou === f.v.length) return res(1, mesmos);
+    if(f.op && todas.length === f.v.length){
+      const a = todas.slice().sort((x,y)=>x - y), b = f.v.slice().sort((x,y)=>x - y);
+      if(a.every((v,i)=>perto(v, b[i], 0.02))) return res(1, mesmos);
+    }
+    return todas.length < f.v.length && achou === todas.length ? res(0) : res(-1, mesmos);
+  }
+  const c = mesmos.filter(x=>x.v.some(v=>perto(v, f.v[0], f.k === 'esp' ? 0.02 : 0)));
+  return c.length ? res(1, c) : res(-1, mesmos);
+}
+function prcExigencias(ped){ return ped.ex.filter(e=>!e.produto && !PRC.fora[e.id]); }
+function prcAnalisa(l, ped){
+  if(!l.lido){
+    const d = String(l.d||'').normalize('NFC'), n = prcNorm(d), x = prcFatos(n);
+    const toks = prcTokens(n).filter(t=>!x.usado[t.ini] || /[a-z]{3}/.test(t.t));
+    toks.forEach(t=>{ t.cor = PRC_CORES[n.slice(t.ini, t.fim)]; });
+    l.lido = { d, fatos:x.fatos, toks };
+  }
+  const lido = l.lido, d = lido.d, toks = lido.toks;
+  const a = { d, bate:0, dif:[], falta:[], marcas:[], total:0 };
+  ped.ex.forEach(e=>{
+    if(PRC.fora[e.id]) return;
+    const r = prcCompara(e, lido, toks);
+    r.onde.forEach(o=>a.marcas.push([o[0], o[1], r.s]));
+    if(e.produto) return;
+    a.total++;
+    if(r.s > 0) a.bate++; else (r.s < 0 ? a.dif : a.falta).push(e.rot);
+  });
+  return a;
+}
+/* pinta os pedaços; verde ganha de vermelho no mesmo lugar */
+function prcPinta(d, marcas, ate){
+  const c = new Int8Array(d.length);
+  marcas.filter(m=>m[2] < 0).forEach(m=>c.fill(-1, m[0], m[1]));
+  marcas.filter(m=>m[2] > 0).forEach(m=>c.fill(1, m[0], m[1]));
+  const fim = Math.min(d.length, ate || d.length);
+  let h = '', i = 0;
+  while(i < fim){
+    let j = i; while(j < fim && c[j] === c[i]) j++;
+    const t = escapeHtml(d.slice(i, j));
+    h += c[i] ? `<span class="${c[i] > 0 ? 'prc-sim' : 'prc-nao'}">${t}</span>` : t;
+    i = j;
+  }
+  return h;
+}
+/* na pesquisa comum, pinta de verde as palavras digitadas */
+function prcMarcasComum(d, pos){
+  const n = prcNorm(d), toks = prcTokens(n), r = [];
+  toks.forEach((t, i)=>pos.forEach(w=>{
+    if(prcTem(' ' + t.t + ' ', w) >= 0) r.push([t.ini, t.fim, 1]);
+    else if(/^\d+[a-z]+$/.test(w) && toks[i+1] && prcTem(' ' + t.t + ' ' + toks[i+1].t + ' ', w) >= 0) r.push([t.ini, toks[i+1].fim, 1]);
+  }));
+  return r;
+}
+/* as palavras que escolhem os candidatos, conforme o modo da tela */
+function prcTermosTela(q){
+  if(PRC.modo !== 'detalhada') return prcTermos(q);
+  const ped = prcPedido(q);
+  return { pos: ped.nome.filter(e=>e.produto || !PRC.fora[e.id]).map(e=>prcRaiz(e.pal)), neg:[] };
+}
+/* é o produto? tem o nome principal + outra palavra do nome (ou todas as outras).
+   Se quase nada passar (marca/modelo no nome), basta o nome principal. */
+function prcFiltroDetalhada(ped){
+  const nome = ped.nome.filter(e=>e.produto || !PRC.fora[e.id])
+    .map(e=>(PRC_IGUAIS.find(g=>g.indexOf(e.pal) >= 0) || [e.pal]).map(prcRaiz));
+  const acha = (h, raizes)=>{ let m = -1; for(const r of raizes){ const i = prcTem(h, r); if(i >= 0 && (m < 0 || i < m)) m = i; } return m; };
+  return l=>{
+    const p0 = acha(l.h, nome[0]);
+    if(p0 < 0 && nome.length < 3) return 0;
+    let n = 0;
+    for(let i = 1; i < nome.length; i++){ if(acha(l.h, nome[i]) >= 0) n++; else if(p0 < 0) return 0; }
+    l.longe = p0 >= 0 ? p0 : 90;
+    return p0 < 0 || n > 0 || nome.length === 1 ? 2 : 1;
+  };
+}
+function prcTrocaModo(m){
+  PRC.modo = m; PRC.limite = 300;
+  const c = document.getElementById('prc-campo'); if(c) c.innerHTML = prcCampoHtml();
+  prcBuscar();
+  const q = document.getElementById('prc-q'); if(q) q.focus();
+}
+function prcCampoHtml(){
+  const det = PRC.modo === 'detalhada';
+  const bt = (m, rot)=>`<button type="button" class="btn btn-sm ${PRC.modo === m ? 'btn-primary' : ''}" aria-pressed="${PRC.modo === m}" onclick="prcTrocaModo('${m}')">${rot}</button>`;
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      ${bt('comum','🔎 Pesquisa comum')}${bt('detalhada','📋 Pesquisa detalhada')}
+      <span class="help-text">${det ? 'Cole a descrição inteira do edital: ele pinta o que bate e o que é diferente.' : 'Poucas palavras, em qualquer ordem.'}</span></div>
+    ${det
+      ? `<textarea id="prc-q" rows="4" placeholder="📋 Cole aqui a descrição do edital. Ex.: Armário de aço chapa 26, 3 prateleiras, 2 portas, com chave, altura 1,66 m"
+          oninput="prcDigitou(this.value)" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font:inherit;font-size:14px;resize:vertical;">${escapeHtml(PRC.q)}</textarea>`
+      : `<input id="prc-q" type="text" placeholder="🔎 Ex.: armário de aço chapa 26" value="${escapeAttr(PRC.q)}"
+          oninput="prcDigitou(this.value)" onkeydown="if(event.key==='Enter'){ PRC.q=this.value; prcBuscar(); }" style="width:100%;box-sizing:border-box;">`}`;
+}
+function prcTiraExigencia(i){
+  const e = PRC.ped && PRC.ped.ex[i]; if(!e) return;
+  if(PRC.fora[e.id]) delete PRC.fora[e.id]; else PRC.fora[e.id] = 1;
+  prcBuscar();
+}
+function prcEntendeuHtml(){
+  const ped = PRC.ped; if(!ped || !ped.nome.length) return '';
+  const prod = ped.ex.find(e=>e.produto);
+  return `<div class="card" id="prc-entendeu">
+    <div style="font-size:14px;margin-bottom:6px;">Produto: <b>${escapeHtml(prod ? prod.rot : '')}</b> · Ele entendeu estas exigências. Clique para tirar a que não importa:</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">${ped.ex.map((e, i)=>e.produto ? '' :
+      `<button type="button" class="prc-exig${PRC.fora[e.id] ? ' fora' : ''}" title="${PRC.fora[e.id] ? 'Voltar a considerar' : 'Não considerar'}" onclick="prcTiraExigencia(${i})">${escapeHtml(e.rot)} ${PRC.fora[e.id] ? '↩' : '✕'}</button>`).join('')}</div>
+    <div class="help-text" style="margin-top:8px;"><span class="prc-sim">verde</span> bate · <span class="prc-nao">vermelho</span> é diferente · <span class="prc-falta">cinza</span> o órgão não escreveu, precisa conferir</div>
+  </div>`;
 }
 function prcDoc(d){
   const s = String(d||'').replace(/\D/g,'');
@@ -47429,8 +47746,12 @@ function prcDigitou(v){
   prcDigitou._t = setTimeout(()=>{ PRC.q = v; prcBuscar(); }, 250);
 }
 function prcAchar(){
-  const t = prcTermos(PRC.q);
+  const det = PRC.modo === 'detalhada';
+  const t = prcTermosTela(PRC.q);
   if(!t.pos.length) return null;
+  const ped = det ? prcPedido(PRC.q) : null;
+  if(det && PRC.produto !== ped.nome[0].pal){ PRC.produto = ped.nome[0].pal; PRC.fora = {}; }   /* outro produto: começa limpo */
+  const serve = det ? prcFiltroDetalhada(ped) : null;
   let corte = '';
   if(PRC.meses){ const d = new Date(); d.setMonth(d.getMonth() - PRC.meses); corte = d.toISOString().slice(0,10); }
   const achados = [];
@@ -47439,9 +47760,10 @@ function prcAchar(){
     if(PRC.mod === 'dispensa' && mod !== 8) return;
     if(PRC.mod === 'pregao' && mod === 8) return;
     if(corte && (l.dr || l.c[8] || '') < corte) return;
+    if(det){ l.nivel = serve(l); if(l.nivel) achados.push(l); return; }
     let longe = 0;
-    for(const w of t.pos){ const i = l.h.indexOf(' ' + w); if(i < 0) return; if(i > longe) longe = i; }
-    for(const w of t.neg) if(l.h.indexOf(' ' + w) >= 0) return;
+    for(const w of t.pos){ const i = prcTem(l.h, w); if(i < 0) return; if(i > longe) longe = i; }
+    for(const w of t.neg) if(prcTem(l.h, w) >= 0) return;
     /* 18/12/2026: "papel higiênico" trazia CARNE BOVINA no topo — o texto
        enorme dela tem "papel" (embalagem) e "higiênicas" lá no meio. O que
        tem as palavras logo no começo da descrição é o que ela procura. */
@@ -47458,8 +47780,11 @@ function prcAchar(){
       if(PRC.mod === 'pregao' && l.modCg === 6) return;
       if(corte && l.dr < corte) return;
       let longe = 0;
-      for(const w of t.pos){ const i = l.h.indexOf(' ' + w); if(i < 0) return; if(i > longe) longe = i; }
-      for(const w of t.neg) if(l.h.indexOf(' ' + w) >= 0) return;
+      if(det){ l.nivel = serve(l); if(!l.nivel) return; longe = l.longe; }
+      else{
+        for(const w of t.pos){ const i = prcTem(l.h, w); if(i < 0) return; if(i > longe) longe = i; }
+        for(const w of t.neg) if(prcTem(l.h, w) >= 0) return;
+      }
       const igual = chaves.get(prcmChave(l.fc, l.vh, l.dr)) || (l.pn ? chaves.get(l.pn + '#' + l.num) : null);
       if(igual){ if(l.m) igual.m = l.m; return; }      /* mesma compra que já veio do PNCP */
       l.longe = longe;
@@ -47469,6 +47794,19 @@ function prcAchar(){
   const v = l=>Number(l.vh) || 0;
   const data = (a,b)=>String(b.dr || (b.c && b.c[8]) || '').localeCompare(String(a.dr || (a.c && a.c[8]) || ''));
   const faixa = l=>l.longe <= 40 ? 0 : l.longe <= 120 ? 1 : 2;
+  if(det){
+    const certos = achados.filter(l=>l.nivel === 2);
+    const lista = certos.length >= 5 ? certos : achados;
+    lista.forEach(l=>{ l.an = prcAnalisa(l, ped); });
+    const perto = l=>faixa(l) === 0 && l.an.bate * 2 >= l.an.total ? 0 : 1;
+    const mais = (a,b)=>faixa(a) - faixa(b) || b.an.bate - a.an.bate || a.an.dif.length - b.an.dif.length || data(a,b);
+    lista.forEach(l=>{ l.perto = perto(l) === 0; });
+    if(PRC.ordem === 'menor') lista.sort((a,b)=>perto(a) - perto(b) || v(a) - v(b));
+    else if(PRC.ordem === 'maior') lista.sort((a,b)=>perto(a) - perto(b) || v(b) - v(a));
+    else if(PRC.ordem === 'data') lista.sort((a,b)=>perto(a) - perto(b) || data(a,b));
+    else lista.sort(mais);
+    return lista;
+  }
   if(PRC.ordem === 'menor') achados.sort((a,b)=>faixa(a) - faixa(b) || v(a) - v(b));
   else if(PRC.ordem === 'maior') achados.sort((a,b)=>faixa(a) - faixa(b) || v(b) - v(a));
   else if(PRC.ordem === 'data') achados.sort(data);
@@ -47480,22 +47818,35 @@ function prcBuscar(){
   if(!box) return;
   prcmPreparar(PRC.q);
   const achados = prcAchar();
+  const det = PRC.modo === 'detalhada';
+  if(achados === null && det){
+    box.innerHTML = `<div class="card"><div class="lic-vazio">Cole a descrição do edital no campo de cima. Pode ser o texto inteiro, com vírgulas e pontos.</div></div>`;
+    return;
+  }
   if(achados === null){
     box.innerHTML = `<div class="card"><div class="lic-vazio">Digite o que procura, por exemplo <b>papel higiênico</b>. A ordem das palavras, acento e plural não importam.</div></div>`;
     return;
   }
-  if(!achados.length){
-    box.innerHTML = `<div class="card"><div class="lic-vazio">Nada encontrado${PRC.carregando ? ' ainda — a base está carregando' : ''}. Tente menos palavras ou o começo delas (ex.: <b>papel hig</b>).</div></div>`;
+  if(!achados.length && det){
+    box.innerHTML = prcEntendeuHtml() + `<div class="card"><div class="lic-vazio">Nada encontrado para esse produto${PRC.carregando ? ' ainda — a base está carregando' : ''}. Comece o texto pelo nome do produto (ex.: <b>armário de aço</b>).</div></div>`;
     return;
   }
-  const com = achados.filter(l=>Number(l.vh) > 0);
+  if(!achados.length){
+    const grande = prcTermos(PRC.q).pos.length >= 6 ? `<div style="margin-top:10px;"><button class="btn btn-sm btn-primary" onclick="prcTrocaModo('detalhada')">📋 Usar a pesquisa detalhada com esse texto</button></div>` : '';
+    box.innerHTML = `<div class="card"><div class="lic-vazio">Nada encontrado${PRC.carregando ? ' ainda — a base está carregando' : ''}. Tente menos palavras ou o começo delas (ex.: <b>papel hig</b>).${grande}</div></div>`;
+    return;
+  }
+  /* na detalhada a média é só dos que batem em pelo menos metade */
+  const parecidos = det ? achados.filter(l=>l.perto) : achados;
+  const base = parecidos.length ? parecidos : achados;
+  const com = base.filter(l=>Number(l.vh) > 0);
   const vals = com.map(l=>Number(l.vh));
   const media = vals.length ? vals.reduce((s,x)=>s+x,0) / vals.length : 0;
   const desc = com.filter(l=>Number(l.ve) > 0).map(l=>1 - Number(l.vh) / Number(l.ve));
   const descMed = desc.length ? desc.reduce((s,x)=>s+x,0) / desc.length : null;
-  const unidades = [...new Set(achados.map(l=>String(l.un||'').toUpperCase().trim()).filter(Boolean))];
+  const unidades = [...new Set(base.map(l=>String(l.un||'').toUpperCase().trim()).filter(Boolean))];
   PRC.ultimos = achados;
-  const comMarca = achados.filter(l=>l.m);
+  const comMarca = base.filter(l=>l.m);
   const contaMarca = {};
   /* no ranking não entra o que não é marca: o nome do produto ("PAPEL HIGIÊNICO"),
      unidade ("UND", "PACOTE 8 UN") ou "similar"/"própria" */
@@ -47505,9 +47856,17 @@ function prcBuscar(){
   comMarca.forEach(l=>{ if(!ehMarca(l.m)) return; const k = l.m.toUpperCase().replace(/\s+/g,' ').trim(); contaMarca[k] = (contaMarca[k]||0) + 1; });
   const topMarcas = Object.entries(contaMarca).sort((a,b)=>b[1]-a[1]).slice(0, 6);
   const marcaHtml = l=>l.m ? `<div class="prc-marca">Marca: <b>${escapeHtml(l.m)}</b></div>` : '';
-  const descHtml = (l, i)=>(l.d.length > 230
-        ? `${escapeHtml(l.d.slice(0, 220))}… <a href="#" class="prc-mini" onclick="prcVerTudo(this, ${i}); return false;">ver tudo</a>`
-        : escapeHtml(l.d)) + marcaHtml(l);
+  const corta = det ? 600 : 230;
+  const descHtml = (l, i)=>{
+    const an = det ? l.an : { d:String(l.d||'').normalize('NFC'), marcas:null };
+    if(!det) an.marcas = prcMarcasComum(an.d, tq.pos);
+    l.pint = an;
+    const nota = !det || !an.total ? '' : `<div class="prc-nota"><b>Bate ${an.bate} de ${an.total}</b>${an.dif.length ? ` · <span class="prc-nao">${an.dif.length} diferente${an.dif.length === 1 ? '' : 's'}: ${escapeHtml(an.dif.join(', '))}</span>` : ''}</div>`;
+    const falta = !det || !an.falta.length ? '' : `<div class="prc-nota"><span class="prc-falta">Não informado: ${escapeHtml(an.falta.join(', '))}</span></div>`;
+    return nota + `<span class="prc-texto">` + (an.d.length > corta
+      ? `${prcPinta(an.d, an.marcas, corta - 10)}… <a href="#" class="prc-mini" onclick="prcVerTudo(this, ${i}); return false;">ver tudo</a>`
+      : prcPinta(an.d, an.marcas)) + `</span>` + falta + marcaHtml(l);
+  };
   const linhaCg = (l, i)=>{
     const id = l.idc;   /* uasg(6) + modalidade(2) + número(5) + ano(4) */
     const numero = id.length >= 17 ? `${Number(id.slice(8,13))}/${id.slice(13,17)}` : id;
@@ -47546,9 +47905,10 @@ function prcBuscar(){
       <td class="prc-forn"><div>${escapeHtml(l.fn||'—')}</div><div class="prc-mini">${escapeHtml(prcDoc(l.fc))}${l.fp ? ' · ' + escapeHtml(l.fp) : ''}</div></td>
     </tr>`;
   };
-  box.innerHTML = `
+  box.innerHTML = `${det ? prcEntendeuHtml() : ''}
     <div class="card prc-resumo">
-      <div><b>${fmtNum(achados.length)}</b> itens ganhos encontrados${comMarca.length ? ` · <b>${fmtNum(comMarca.length)}</b> com marca` : ''}</div>
+      <div>${det ? `<b>${fmtNum(achados.length)}</b> itens ganhos desse produto · <b>${fmtNum(parecidos.length)}</b> ${parecidos.length === 1 ? 'bate' : 'batem'} em pelo menos metade das exigências${parecidos.length ? ' (os preços abaixo são só desses)' : ''}`
+        : `<b>${fmtNum(achados.length)}</b> itens ganhos encontrados`}${comMarca.length ? ` · <b>${fmtNum(comMarca.length)}</b> com marca` : ''}</div>
       ${topMarcas.length ? `<div>Marcas que mais ganharam: ${topMarcas.map(([m,n])=>`<b>${escapeHtml(m)}</b> (${n})`).join(' · ')}</div>` : ''}
       ${vals.length ? `<div>Preço ganho (unitário): média <b>${fmtMoney(media)}</b> · menor <b>${fmtMoney(Math.min(...vals))}</b> · maior <b>${fmtMoney(Math.max(...vals))}</b></div>` : ''}
       ${descMed !== null ? `<div>Em média, ganharam <b>${(descMed*100).toFixed(1).replace('.',',')}%</b> ${descMed >= 0 ? 'abaixo' : 'acima'} do valor estimado pelo órgão</div>` : ''}
@@ -47574,7 +47934,7 @@ function prcBuscar(){
    (a carne bovina de 2 mil letras) ocupava a tela toda */
 function prcVerTudo(a, i){
   const l = PRC.ultimos[i];
-  if(l && a && a.parentNode) a.parentNode.textContent = l.d;
+  if(l && a && a.parentNode) a.parentNode.innerHTML = l.pint ? prcPinta(l.pint.d, l.pint.marcas) : escapeHtml(l.d);
 }
 function licPainelPrecos(){
   /* 18/12/2026: ela abriu a aba antes da 1ª rodada do robô e a tela ficou
@@ -47606,6 +47966,12 @@ function licPainelPrecos(){
       .prc-mini{ font-size:11px; color:var(--ink-soft); }
       .prc-marca{ margin-top:3px; font-size:12px; color:var(--primary); }
       .prc-tab a.prc-mini{ display:inline-block; margin-top:2px; color:var(--primary); }
+      .prc-sim{ background:rgba(34,160,80,.24); border-radius:3px; padding:0 2px; font-weight:600; }
+      .prc-nao{ background:rgba(220,50,50,.22); border-radius:3px; padding:0 2px; }
+      .prc-falta{ background:rgba(128,128,128,.18); border-radius:3px; padding:0 2px; }
+      .prc-nota{ margin:2px 0; font-size:12px; }
+      .prc-exig{ font:inherit; font-size:13px; padding:3px 9px; border:1px solid var(--border); border-radius:14px; background:transparent; color:inherit; cursor:pointer; }
+      .prc-exig.fora{ opacity:.55; text-decoration:line-through; }
       .prc-resumo{ display:flex; flex-direction:column; gap:4px; font-size:14px; }
       .prc-barra{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
       .prc-barra input, .prc-barra select{ padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; font-size:14px; }
@@ -47613,13 +47979,12 @@ function licPainelPrecos(){
     <div class="lic-topo">
       <div>
         <h3>🔎 Preços ganhos</h3>
-        <div class="sub">Quem ganhou, por quanto e quando — dispensas e pregões de Goiás no PNCP. Escreva as palavras em qualquer ordem; acento e plural não importam. Use <b>-palavra</b> pra tirar (ex.: <b>papel higiênico -toalha</b>).</div>
+        <div class="sub">Quem ganhou, por quanto e quando — dispensas e pregões de Goiás no PNCP. Na <b>comum</b>, escreva as palavras em qualquer ordem; use <b>-palavra</b> pra tirar (ex.: <b>papel higiênico -toalha</b>). Na <b>detalhada</b>, cole a descrição do edital.</div>
       </div>
     </div>
     <div class="card">
+      <div id="prc-campo" class="prc-barra" style="display:block;margin-bottom:8px;">${prcCampoHtml()}</div>
       <div class="prc-barra">
-        <input id="prc-q" type="text" placeholder="🔎 Ex.: papel higiênico 30m" value="${escapeAttr(PRC.q)}"
-          oninput="prcDigitou(this.value)" onkeydown="if(event.key==='Enter'){ PRC.q=this.value; prcBuscar(); }" style="flex:1 1 320px;">
         <select id="prc-mod" onchange="PRC.mod=this.value; prcBuscar();">
           ${op('todas','Dispensa e pregão',PRC.mod)}${op('dispensa','Só dispensa',PRC.mod)}${op('pregao','Só pregão',PRC.mod)}
         </select>
@@ -61229,6 +61594,17 @@ RENDERERS['sugestao-compra'] = renderSugestaoCompra;
    ========================================================= */
 
 const NOVIDADES = [
+  {
+    id: '2026-12-27-a',
+    data: '2026-12-27',
+    titulo: 'Preços ganhos: pesquisa comum e pesquisa detalhada',
+    itens: [
+      'Em Licitações, Preços ganhos, agora tem dois botões: Pesquisa comum e Pesquisa detalhada.',
+      'Na detalhada, cole a descrição inteira do edital. Verde é o que bate, vermelho é o que é diferente e cinza é o que o órgão não escreveu. Os que mais batem vêm primeiro.',
+      'Clique em uma exigência para tirar da conta o que não importa.',
+      'Na comum, armário de aço chapa 26 e chapa 26 armário aço trazem o mesmo resultado, e 26 não traz mais 260.'
+    ]
+  },
   {
     id: '2026-12-21-a',
     data: '2026-12-21',
@@ -75143,7 +75519,7 @@ function armazBarra(usado, limite, cor){
 /* Carimbo da versão publicada. Serve pra ela conferir, sem adivinhação,
    se o navegador está mesmo com a versão nova: se a data aqui não for a
    que eu disse, é cache — Ctrl+Shift+R resolve. */
-const SISTEMA_VERSAO = '21/12/2026 06:30';
+const SISTEMA_VERSAO = '27/12/2026 23:51';
 
 async function renderArmazenamento(){
   const box = document.getElementById('armazenamento-content');
